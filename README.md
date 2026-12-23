@@ -26,8 +26,14 @@ parts:
 The server reads usage from these sources:
 
 - **Claude** uses Anthropic's undocumented OAuth usage endpoint with the token
-  in `~/.claude/.credentials.json`. The server never refreshes the token. When
-  it expires, running `claude` renews it.
+  in `~/.claude/.credentials.json`. The server never renews the token itself,
+  because rotating it outside Claude Code could sign Claude Code out. When
+  the token is expired or rejected, the server runs Claude Code's own
+  `claude -p "/usage"` command. That command calls no model and uses no
+  tokens, but Claude Code renews its token before running it. The server then
+  retries with the new token. This runs at most once every 20 minutes.
+  Renewal can't extend the sign-in itself: Claude Code warns when it will end,
+  and after that you need to run `claude auth login`.
 - **Codex** uses ChatGPT's usage endpoint (`/wham/usage`), the same request
   Codex makes, with the token Codex stores in `~/.codex/auth.json` (or
   `$CODEX_HOME/auth.json`). It also honours `chatgpt_base_url` in Codex's
@@ -74,7 +80,7 @@ shown are the defaults. Changes apply without restarting Zed.
       "warning_threshold": 80,
       "error_threshold": 95,
       "alerts": true,
-      "claude": { "enabled": true, "credentials_path": "" },
+      "claude": { "enabled": true, "credentials_path": "", "binary": "claude" },
       "codex": { "enabled": true, "binary": "codex", "sessions_path": "" }
     }
   }
@@ -88,6 +94,7 @@ shown are the defaults. Changes apply without restarting Zed.
 | `warning_threshold`, `error_threshold` | Percentages at which a window gets a `!` or `!!` marker and, if `alerts` is on, a Zed notification. Each alert fires once per window per reset period. |
 | `alerts` | Show a notification when a window crosses a threshold. |
 | `claude.credentials_path` | Read the Claude token from another file. |
+| `claude.binary` | Claude Code command, used for its version and to renew the token. |
 | `codex.binary` | Codex command, used for its version and to start `codex app-server` when the token needs renewing. |
 | `codex.sessions_path` | Read Codex usage only from the logs in this directory, skipping the live account. |
 

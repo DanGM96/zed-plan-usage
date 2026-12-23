@@ -55,6 +55,17 @@ pub struct Usage {
     pub recorded_at: Option<i64>,
 }
 
+/// Minimum time between helper runs (`claude -p "/usage"` to renew the Claude
+/// token, `codex app-server` to renew the Codex token), so a sign-in problem a
+/// helper can't fix doesn't start one every refresh.
+pub const HELPER_MIN_INTERVAL_SECS: i64 = 20 * 60;
+
+/// A fetch result, and whether it ran a helper process.
+pub struct Fetched {
+    pub result: Result<Usage, FetchError>,
+    pub started_helper: bool,
+}
+
 /// Outcome of a single fetch.
 #[derive(Debug)]
 pub enum FetchError {

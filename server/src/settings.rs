@@ -32,6 +32,8 @@ pub struct Settings {
 pub struct ClaudeSettings {
     pub enabled: bool,
     pub credentials_path: String,
+    /// Claude Code command, used for its version and to renew the token.
+    pub binary: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -61,6 +63,7 @@ impl Default for ClaudeSettings {
         ClaudeSettings {
             enabled: true,
             credentials_path: String::new(),
+            binary: "claude".into(),
         }
     }
 }

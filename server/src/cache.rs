@@ -37,10 +37,11 @@ pub struct Entry {
     /// The provider isn't installed or signed in.
     pub absent: bool,
     pub backoff_until: Option<i64>,
-    /// Last time this provider started a helper process (the Codex
-    /// app-server), to limit how often that happens.
-    #[serde(default)]
-    pub app_server_at: Option<i64>,
+    /// Last time this provider ran a helper process to renew its token
+    /// (`claude -p "/usage"` or `codex app-server`), to limit how often
+    /// that happens.
+    #[serde(default, alias = "app_server_at")]
+    pub helper_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]

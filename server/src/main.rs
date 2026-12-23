@@ -46,7 +46,7 @@ pub fn expand_home(path: &str) -> PathBuf {
     }
 }
 
-fn log(message: &str) {
+pub fn log(message: &str) {
     eprintln!("plan-usage[{}]: {message}", std::process::id());
 }
 
@@ -213,31 +213,34 @@ impl Poller {
                 if !entry.needs_fetch(&source, interval, now) {
                     continue;
                 }
-                let app_server_allowed = entry.source != source
+                let helper_allowed = entry.source != source
                     || entry
-                        .app_server_at
-                        .is_none_or(|at| now - at >= codex::APP_SERVER_MIN_INTERVAL_SECS);
-                let (fetched, started_app_server) = match provider {
+                        .helper_at
+                        .is_none_or(|at| now - at >= usage::HELPER_MIN_INTERVAL_SECS);
+                let fetched = match provider {
                     Provider::Claude => {
-                        let version = claude_version.get_or_insert_with(claude::cli_version);
-                        (claude::fetch(&settings.claude, version), false)
+                        let version = claude_version
+                            .get_or_insert_with(|| claude::cli_version(&settings.claude.binary));
+                        claude::fetch(&settings.claude, version, helper_allowed)
                     }
                     Provider::Codex => {
                         let version =
                             codex_version.get_or_insert_with(|| codex::cli_version(&settings.codex.binary));
-                        let fetched =
-                            codex::fetch(&settings.codex, version, entry.usage.as_ref(), app_server_allowed);
-                        (fetched.result, fetched.started_app_server)
+                        codex::fetch(&settings.codex, version, entry.usage.as_ref(), helper_allowed)
                     }
                 };
-                let via = if started_app_server { " via codex app-server" } else { "" };
-                match &fetched {
+                let via = match (fetched.started_helper, provider) {
+                    (false, _) => "",
+                    (true, Provider::Claude) => " after running claude /usage",
+                    (true, Provider::Codex) => " via codex app-server",
+                };
+                match &fetched.result {
                     Ok(_) => log(&format!("fetched {} usage{via}", provider.name())),
                     Err(err) => log(&format!("{} fetch{via}: {err:?}", provider.name())),
                 }
-                entry.record(&source, fetched, now_secs());
-                if started_app_server {
-                    entry.app_server_at = Some(now);
+                entry.record(&source, fetched.result, now_secs());
+                if fetched.started_helper {
+                    entry.helper_at = Some(now);
                 }
             }
             let alerts = format::collect_alerts(state, &settings, now);

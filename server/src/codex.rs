@@ -10,7 +10,7 @@
 //!    request works again. The server never renews the token on its own:
 //!    rotating the refresh token outside Codex could sign Codex out. Starting
 //!    the app-server is a full Codex startup, so it runs at most once per
-//!    `APP_SERVER_MIN_INTERVAL`.
+//!    `HELPER_MIN_INTERVAL_SECS`.
 //! 3. The newest `rate_limits` record in the session logs, which Codex writes
 //!    at the end of every turn on this machine.
 
@@ -25,12 +25,9 @@ use std::time::{Duration, Instant, SystemTime};
 use serde_json::{Value, json};
 
 use crate::settings::CodexSettings;
-use crate::usage::{FetchError, Usage, Window, duration_label, now_secs};
+use crate::usage::{FetchError, Fetched, Usage, Window, duration_label, now_secs};
 
 const APP_SERVER_TIMEOUT: Duration = Duration::from_secs(15);
-/// Minimum time between app-server starts, so a token problem the app-server
-/// can't fix doesn't start Codex every refresh.
-pub const APP_SERVER_MIN_INTERVAL_SECS: i64 = 20 * 60;
 const TAIL_READ_BYTES: u64 = 256 * 1024;
 const DEFAULT_CHATGPT_BASE_URL: &str = "https://chatgpt.com/backend-api";
 /// Used when `codex --version` fails.
@@ -54,12 +51,6 @@ pub fn cli_version(binary: &str) -> String {
     crate::http::cli_version(binary).unwrap_or_else(|| FALLBACK_CLI_VERSION.to_owned())
 }
 
-/// What `fetch` did, so the caller can track app-server starts.
-pub struct Fetched {
-    pub result: Result<Usage, FetchError>,
-    pub started_app_server: bool,
-}
-
 /// Fetches Codex usage. `current` is the last reading, used to decide whether
 /// a log record is newer. `app_server_allowed` is false while the app-server
 /// ran recently.
@@ -69,7 +60,7 @@ pub fn fetch(
     current: Option<&Usage>,
     app_server_allowed: bool,
 ) -> Fetched {
-    let done = |result| Fetched { result, started_app_server: false };
+    let done = |result| Fetched { result, started_helper: false };
 
     // A custom sessions path means "read these logs", not the live account.
     if !settings.sessions_path.is_empty() {
@@ -102,7 +93,7 @@ pub fn fetch(
             }
             Err(AppServerFetchError::Failed(msg)) => fall_back_to_logs(settings, current, msg),
         };
-        return Fetched { result, started_app_server: true };
+        return Fetched { result, started_helper: true };
     }
 
     let DirectError::Fetch(err) = direct_err else { unreachable!() };

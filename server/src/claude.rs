@@ -3,13 +3,21 @@
 //! The endpoint is undocumented, so parsing is lenient. The OAuth token comes
 //! from Claude Code's credentials file and is never refreshed here: refreshing
 //! rotates the refresh token and could sign Claude Code out.
+//!
+//! When the token is expired or rejected, the server runs Claude Code's own
+//! `/usage` command (`claude -p "/usage"`). It's a local command that makes
+//! no model call and uses no tokens, but it goes through Claude Code's
+//! signed-in client, which renews the token and saves it. The server then
+//! retries with the new token.
 
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
 use crate::settings::ClaudeSettings;
-use crate::usage::{FetchError, Usage, Window};
+use crate::usage::{FetchError, Fetched, Usage, Window};
 
 const USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage";
 const OAUTH_BETA: &str = "oauth-2025-04-20";
@@ -17,6 +25,7 @@ const OAUTH_BETA: &str = "oauth-2025-04-20";
 /// agent land in a low-limit bucket and hit 429s.
 const FALLBACK_CLI_VERSION: &str = "2.1.352";
 const TOKEN_EXPIRED: &str = "token expired, run claude to renew it";
+const RENEW_TIMEOUT: Duration = Duration::from_secs(60);
 
 pub fn credentials_path(settings: &ClaudeSettings) -> PathBuf {
     if settings.credentials_path.is_empty() {
@@ -27,14 +36,21 @@ pub fn credentials_path(settings: &ClaudeSettings) -> PathBuf {
 }
 
 /// Version string for the User-Agent, from `claude --version`.
-pub fn cli_version() -> String {
-    crate::http::cli_version("claude").unwrap_or_else(|| FALLBACK_CLI_VERSION.to_owned())
+pub fn cli_version(binary: &str) -> String {
+    crate::http::cli_version(binary).unwrap_or_else(|| FALLBACK_CLI_VERSION.to_owned())
 }
 
 struct Credentials {
     access_token: String,
     expires_at_ms: Option<i64>,
     subscription_type: Option<String>,
+}
+
+impl Credentials {
+    fn expired(&self) -> bool {
+        let now_ms = jiff::Timestamp::now().as_millisecond();
+        self.expires_at_ms.is_some_and(|exp| exp <= now_ms)
+    }
 }
 
 fn read_credentials(path: &Path, custom_path: bool) -> Result<Credentials, FetchError> {
@@ -65,16 +81,14 @@ fn read_credentials(path: &Path, custom_path: bool) -> Result<Credentials, Fetch
     })
 }
 
-pub fn fetch(settings: &ClaudeSettings, cli_version: &str) -> Result<Usage, FetchError> {
-    let creds = read_credentials(
-        &credentials_path(settings),
-        !settings.credentials_path.is_empty(),
-    )?;
-    let now_ms = jiff::Timestamp::now().as_millisecond();
-    if creds.expires_at_ms.is_some_and(|exp| exp <= now_ms) {
-        return Err(FetchError::Failed(TOKEN_EXPIRED.into()));
-    }
+enum RequestError {
+    /// HTTP 401 or 403: the token was rejected.
+    Rejected,
+    Other(FetchError),
+}
 
+fn request_usage(creds: &Credentials, cli_version: &str) -> Result<Usage, RequestError> {
+    let other = |msg: String| RequestError::Other(FetchError::Failed(msg));
     let mut response = crate::http::agent()
         .get(USAGE_URL)
         .header("Authorization", &format!("Bearer {}", creds.access_token))
@@ -82,22 +96,127 @@ pub fn fetch(settings: &ClaudeSettings, cli_version: &str) -> Result<Usage, Fetc
         .header("User-Agent", &format!("claude-code/{cli_version}"))
         .header("Content-Type", "application/json")
         .call()
-        .map_err(|err| FetchError::Failed(format!("network error: {err}")))?;
+        .map_err(|err| other(format!("network error: {err}")))?;
 
     match response.status().as_u16() {
         200..=299 => {}
-        401 | 403 => return Err(FetchError::Failed(TOKEN_EXPIRED.into())),
-        429 => return Err(crate::http::rate_limited(&response)),
-        status => return Err(FetchError::Failed(format!("usage API returned HTTP {status}"))),
+        401 | 403 => return Err(RequestError::Rejected),
+        429 => return Err(RequestError::Other(crate::http::rate_limited(&response))),
+        status => return Err(other(format!("usage API returned HTTP {status}"))),
     }
 
     let body = response
         .body_mut()
         .read_to_string()
-        .map_err(|err| FetchError::Failed(format!("can't read response: {err}")))?;
-    let json: Value = serde_json::from_str(&body)
-        .map_err(|err| FetchError::Failed(format!("invalid usage response: {err}")))?;
-    parse(&json, creds.subscription_type)
+        .map_err(|err| other(format!("can't read response: {err}")))?;
+    let json: Value =
+        serde_json::from_str(&body).map_err(|err| other(format!("invalid usage response: {err}")))?;
+    parse(&json, creds.subscription_type.clone()).map_err(RequestError::Other)
+}
+
+/// Fetches Claude usage. `renew_allowed` is false while a renewal ran
+/// recently, so a sign-in that can't be renewed doesn't run `claude` every
+/// refresh.
+pub fn fetch(settings: &ClaudeSettings, cli_version: &str, renew_allowed: bool) -> Fetched {
+    let path = credentials_path(settings);
+    let custom_path = !settings.credentials_path.is_empty();
+    let done = |result| Fetched { result, started_helper: false };
+
+    let creds = match read_credentials(&path, custom_path) {
+        Ok(creds) => creds,
+        Err(err) => return done(Err(err)),
+    };
+    if !creds.expired() {
+        match request_usage(&creds, cli_version) {
+            Ok(usage) => return done(Ok(usage)),
+            Err(RequestError::Other(err)) => return done(Err(err)),
+            Err(RequestError::Rejected) => {}
+        }
+    }
+
+    // The token is expired or was rejected.
+    if !renew_allowed {
+        return done(Err(FetchError::Failed(TOKEN_EXPIRED.into())));
+    }
+    let result = match renew(&settings.binary) {
+        Err(err) => {
+            crate::log(&format!("Claude token renewal failed: {err}"));
+            Err(FetchError::Failed(TOKEN_EXPIRED.into()))
+        }
+        Ok(()) => match read_credentials(&path, custom_path) {
+            Ok(renewed) if renewed.access_token != creds.access_token && !renewed.expired() => {
+                crate::log("Claude token renewed through claude /usage");
+                match request_usage(&renewed, cli_version) {
+                    Ok(usage) => Ok(usage),
+                    Err(RequestError::Rejected) => Err(FetchError::Failed(TOKEN_EXPIRED.into())),
+                    Err(RequestError::Other(err)) => Err(err),
+                }
+            }
+            Ok(_) => {
+                crate::log("claude /usage ran but the token didn't change");
+                Err(FetchError::Failed(TOKEN_EXPIRED.into()))
+            }
+            Err(err) => Err(err),
+        },
+    };
+    Fetched { result, started_helper: true }
+}
+
+/// Runs `claude -p "/usage"` so Claude Code renews its token. The flags keep
+/// the run small: no MCP servers and no saved session.
+fn renew(binary: &str) -> Result<(), String> {
+    run_with_timeout(
+        Command::new(binary)
+            .args(["-p", "/usage", "--no-session-persistence", "--strict-mcp-config"])
+            .current_dir({
+                let dir = crate::cache::Cache::default_dir();
+                let _ = std::fs::create_dir_all(&dir);
+                dir
+            }),
+        RENEW_TIMEOUT,
+    )
+}
+
+/// Runs `command` to completion, killing it after `timeout`. Errors include
+/// the start of its stderr.
+fn run_with_timeout(command: &mut Command, timeout: Duration) -> Result<(), String> {
+    let program = command.get_program().to_string_lossy().into_owned();
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|err| format!("can't start {program}: {err}"))?;
+
+    // Drain stderr on a thread so a chatty child can't block on a full pipe.
+    let stderr = child.stderr.take().map(|mut pipe| {
+        std::thread::spawn(move || {
+            let mut text = String::new();
+            let _ = std::io::Read::read_to_string(&mut pipe, &mut text);
+            text
+        })
+    });
+    let stderr_text = |handle: Option<std::thread::JoinHandle<String>>| {
+        let text = handle.and_then(|h| h.join().ok()).unwrap_or_default();
+        text.trim().chars().take(300).collect::<String>()
+    };
+
+    let deadline = Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => return Ok(()),
+            Ok(Some(status)) => {
+                return Err(format!("{program} exited with {status}: {}", stderr_text(stderr)));
+            }
+            Ok(None) if Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("{program} timed out after {}s", timeout.as_secs_f32()));
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+            Err(err) => return Err(err.to_string()),
+        }
+    }
 }
 
 fn parse_time(value: &Value) -> Option<i64> {
@@ -243,6 +362,66 @@ mod tests {
     fn empty_response_is_an_error() {
         let json = serde_json::json!({ "five_hour": null, "seven_day": null });
         assert!(matches!(parse(&json, None), Err(FetchError::Failed(_))));
+    }
+
+    fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join(name);
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("plan-usage-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn helper_runs_report_failures() {
+        let dir = temp_dir("helper");
+        let short = Duration::from_millis(300);
+        let ok = script(&dir, "ok", "exit 0");
+        assert!(run_with_timeout(&mut Command::new(&ok), short).is_ok());
+
+        let fails = script(&dir, "fails", "echo 'not signed in' >&2; exit 3");
+        let err = run_with_timeout(&mut Command::new(&fails), short).unwrap_err();
+        assert!(err.contains("exit status: 3") && err.contains("not signed in"), "{err}");
+
+        let hangs = script(&dir, "hangs", "sleep 5");
+        let err = run_with_timeout(&mut Command::new(&hangs), short).unwrap_err();
+        assert!(err.contains("timed out"), "{err}");
+
+        let err = run_with_timeout(&mut Command::new(dir.join("missing")), short).unwrap_err();
+        assert!(err.contains("can't start"), "{err}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn expired_token_renewal_is_limited_and_checked() {
+        let dir = temp_dir("renew");
+        let creds = dir.join("credentials.json");
+        std::fs::write(&creds, r#"{"claudeAiOauth":{"accessToken":"old","expiresAt":1000}}"#).unwrap();
+        // A `claude` that exits cleanly without renewing anything.
+        let fake = script(&dir, "claude", "exit 0");
+        let settings = ClaudeSettings {
+            enabled: true,
+            credentials_path: creds.display().to_string(),
+            binary: fake.display().to_string(),
+        };
+
+        // Renewal not allowed: report the expired token without running claude.
+        let fetched = fetch(&settings, "0", false);
+        assert!(!fetched.started_helper);
+        assert!(matches!(fetched.result, Err(FetchError::Failed(m)) if m == TOKEN_EXPIRED));
+
+        // Renewal allowed but the token didn't change: still expired, no request made.
+        let fetched = fetch(&settings, "0", true);
+        assert!(fetched.started_helper);
+        assert!(matches!(fetched.result, Err(FetchError::Failed(m)) if m == TOKEN_EXPIRED));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

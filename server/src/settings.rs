@@ -37,6 +37,8 @@ pub struct ProviderSettings {
     pub enabled: bool,
     /// Overrides the global `refresh_interval_seconds` for this provider.
     pub refresh_interval_seconds: Option<u64>,
+    /// Status bar tag. Empty: the provider's own, e.g. `C`.
+    pub label: String,
 }
 
 impl Default for ProviderSettings {
@@ -44,6 +46,7 @@ impl Default for ProviderSettings {
         ProviderSettings {
             enabled: true,
             refresh_interval_seconds: None,
+            label: String::new(),
         }
     }
 }

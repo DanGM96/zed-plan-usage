@@ -64,7 +64,7 @@ fn is_stale(entry: &Entry, interval_secs: i64, now: i64) -> bool {
 }
 
 fn provider_segment(provider: &dyn UsageProvider, entry: Option<&Entry>, settings: &Settings, now: i64) -> Option<String> {
-    let tag = provider.label();
+    let tag = provider.bar_label(settings);
     let Some(entry) = entry else {
         return Some(format!("{tag} …"));
     };
@@ -318,5 +318,21 @@ mod tests {
         assert_eq!(countdown(NOW + 3 * 3600 + 5 * 60, NOW), "3h05m");
         assert_eq!(countdown(NOW + 6 * 86400 + 3600, NOW), "6d1h");
         assert_eq!(countdown(NOW - 1, NOW), "now");
+    }
+
+    #[test]
+    fn label_setting_replaces_the_tag() {
+        let mut state = State::default();
+        state.providers.entry("claude".to_owned()).or_default().record(
+            "s",
+            Ok(Usage { windows: vec![window("five_hour", "5h", 26.0, 300, true)], ..Usage::default() }),
+            NOW,
+        );
+        let mut settings = Settings::default();
+        settings.codex.common.enabled = false;
+        settings.claude.common.label = "Cl".into();
+        assert_eq!(bar_message(&state, &settings, NOW), "Cl 5h 26%");
+        settings.claude.common.label = "  ".into();
+        assert_eq!(bar_message(&state, &settings, NOW), "C 5h 26%");
     }
 }

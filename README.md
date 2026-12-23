@@ -142,12 +142,14 @@ shown are the defaults. Changes apply without restarting Zed.
       "claude": {
         "enabled": true,
         "refresh_interval_seconds": null,
+        "label": "",
         "credentials_path": "",
         "binary": ""
       },
       "codex": {
         "enabled": true,
         "refresh_interval_seconds": null,
+        "label": "",
         "binary": "",
         "sessions_path": "",
         "use_zed_sign_in": true
@@ -162,6 +164,7 @@ shown are the defaults. Changes apply without restarting Zed.
 | `refresh_interval_seconds` | How often each provider is fetched. The minimum is 30. When a provider keeps answering HTTP 429, the server doubles its interval each time, up to 16 times or 30 minutes, and undoes one doubling for each hour without a 429. |
 | `<provider>.enabled` | Show this provider. Providers that aren't installed or signed in hide themselves anyway. |
 | `<provider>.refresh_interval_seconds` | Fetch this provider at its own interval instead. `null` uses the global one. |
+| `<provider>.label` | The provider's tag in the status bar. Empty uses the default: `C` for Claude, `X` for Codex. |
 | `display_mode` | `compact` shows the shortest window per provider. `standard` shows every main window. `full` adds the plan, reset countdowns, and per-model weekly limits. |
 | `warning_threshold`, `error_threshold` | Percentages at which a window gets a `!` or `!!` marker and, if `alerts` is on, a Zed notification. Each alert fires once per window per reset period. |
 | `alerts` | Show a notification when a window crosses a threshold. |

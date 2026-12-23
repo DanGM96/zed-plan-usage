@@ -40,7 +40,7 @@ const TICK: Duration = Duration::from_secs(15);
 const PROGRESS_READY_TIMEOUT: Duration = Duration::from_secs(10);
 
 enum Event {
-    Settings(Settings),
+    Settings(Box<Settings>),
     ProgressReady,
 }
 
@@ -112,14 +112,14 @@ fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 } else if response.id == RequestId::from(CONFIGURATION_ID.to_owned())
                     && let Some(config) = response.response_result.as_ref().ok().and_then(|r| r.get(0))
                 {
-                    let _ = events.send(Event::Settings(Settings::from_value(Some(config))));
+                    let _ = events.send(Event::Settings(Box::new(Settings::from_value(Some(config)))));
                 }
             }
             Message::Notification(notification) => match notification.method.as_str() {
                 "workspace/didChangeConfiguration" => {
                     match notification.params.get("settings").filter(|s| s.is_object()) {
                         Some(config) => {
-                            let _ = events.send(Event::Settings(Settings::from_value(Some(config))));
+                            let _ = events.send(Event::Settings(Box::new(Settings::from_value(Some(config)))));
                         }
                         // No settings in the notification: ask for them.
                         None => connection.sender.send(Message::Request(Request::new(
@@ -187,6 +187,7 @@ impl Poller {
             };
             match events.recv_timeout(wait) {
                 Ok(Event::Settings(settings)) => {
+                    let settings = *settings;
                     if settings != self.settings {
                         logging::set_level(settings.log_level);
                         logging::info(&format!("settings updated: {}", settings.summary()));

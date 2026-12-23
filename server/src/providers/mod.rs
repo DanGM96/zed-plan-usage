@@ -31,7 +31,7 @@ pub trait UsageProvider: Sync {
     /// Name for logs, alerts, and `full` mode, e.g. `Claude`.
     fn name(&self) -> &'static str;
 
-    /// Short tag for the status bar, e.g. `C`.
+    /// Default tag for the status bar, e.g. `C`. Keep it short and unique.
     fn label(&self) -> &'static str;
 
     /// The settings every provider has, from this provider's own settings.
@@ -39,6 +39,12 @@ pub trait UsageProvider: Sync {
 
     fn enabled(&self, settings: &Settings) -> bool {
         self.common(settings).enabled
+    }
+
+    /// The tag shown in the status bar: the `label` setting, or the default.
+    fn bar_label<'a>(&self, settings: &'a Settings) -> &'a str {
+        let label = self.common(settings).label.trim();
+        if label.is_empty() { self.label() } else { label }
     }
 
     /// Seconds between fetches: the provider's own setting, or the global one.

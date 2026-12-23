@@ -121,7 +121,7 @@ fn fetch(
     // before starting the CLI.
     let mut zed_problem = None;
     if matches!(direct_err, DirectError::Auth { .. }) && settings.use_zed_sign_in {
-        match from_zed_sign_in(home, cli_version) {
+        match from_zed_sign_in(cli_version) {
             Ok(usage) => {
                 crate::logging::debug("Codex: used the token from Zed's ChatGPT sign-in");
                 return done(Ok(usage));
@@ -359,12 +359,40 @@ fn usage_url(base_url: &str) -> String {
 
 fn from_usage_endpoint(home: &Path, cli_version: &str) -> Result<Usage, DirectError> {
     let auth = read_auth(home)?;
-    request_usage(&auth, home, cli_version)
+    let base_url = read_config(home)
+        .and_then(|config| top_level_value(&config, "chatgpt_base_url"))
+        .unwrap_or_else(|| DEFAULT_CHATGPT_BASE_URL.to_owned());
+    if !is_secure_url(&base_url) {
+        return Err(DirectError::Fetch(FetchError::Failed(
+            "chatgpt_base_url in Codex's config.toml must be a valid https:// URL".into(),
+        )));
+    }
+    request_usage(&auth, &base_url, cli_version)
+}
+
+/// Whether a token may be sent to `url`: over HTTPS, or to a proxy on this
+/// machine.
+fn is_secure_url(url: &str) -> bool {
+    let Ok(uri) = url.parse::<ureq::http::Uri>() else { return false };
+    let Some(host) = uri.host().filter(|host| !host.is_empty()) else { return false };
+    match uri.scheme_str() {
+        Some("https") => true,
+        Some("http") => {
+            host.eq_ignore_ascii_case("localhost")
+                || host
+                    .trim_matches(['[', ']'])
+                    .parse::<std::net::IpAddr>()
+                    .is_ok_and(|ip| ip.is_loopback())
+        }
+        _ => false,
+    }
 }
 
 /// Uses the token from Zed's own ChatGPT sign-in, for people who sign in
-/// through Zed instead of the Codex CLI. Returns the reason it couldn't.
-fn from_zed_sign_in(home: &Path, cli_version: &str) -> Result<Usage, ZedSignIn> {
+/// through Zed instead of the Codex CLI. Returns the reason it couldn't. The
+/// token always goes to ChatGPT itself: `chatgpt_base_url` is Codex's setting,
+/// and Zed's token isn't Codex's to redirect.
+fn from_zed_sign_in(cli_version: &str) -> Result<Usage, ZedSignIn> {
     let token = match super::zed_chatgpt::read_token() {
         Ok(token) => token,
         Err(super::zed_chatgpt::ReadError::NotSignedIn) => return Err(ZedSignIn::NotSignedIn),
@@ -382,7 +410,7 @@ fn from_zed_sign_in(home: &Path, cli_version: &str) -> Result<Usage, ZedSignIn> 
         access_token: token.access_token,
         account_id: token.account_id,
     };
-    match request_usage(&auth, home, cli_version) {
+    match request_usage(&auth, DEFAULT_CHATGPT_BASE_URL, cli_version) {
         Ok(usage) => Ok(usage),
         Err(DirectError::Auth { .. }) => Err(ZedSignIn::Unusable("Zed's ChatGPT token was rejected".into())),
         Err(DirectError::Fetch(err)) => Err(ZedSignIn::Fetch(err)),
@@ -397,11 +425,8 @@ enum ZedSignIn {
     Fetch(FetchError),
 }
 
-fn request_usage(auth: &CodexAuth, home: &Path, cli_version: &str) -> Result<Usage, DirectError> {
-    let base_url = read_config(home)
-        .and_then(|config| top_level_value(&config, "chatgpt_base_url"))
-        .unwrap_or_else(|| DEFAULT_CHATGPT_BASE_URL.to_owned());
-    let url = usage_url(&base_url);
+fn request_usage(auth: &CodexAuth, base_url: &str, cli_version: &str) -> Result<Usage, DirectError> {
+    let url = usage_url(base_url);
 
     let mut request = crate::http::agent()
         .get(&url)
@@ -876,6 +901,41 @@ mod tests {
                 ("codex_other:primary", "GPT-6 Pro 5h", 70.0, Some(1_000 + 900), false),
             ]
         );
+    }
+
+    #[test]
+    fn tokens_only_go_over_https_or_loopback() {
+        for url in [
+            DEFAULT_CHATGPT_BASE_URL,
+            "HTTPS://proxy.example",
+            "http://localhost:8080/backend-api",
+            "http://127.0.0.1:8080",
+            "http://[::1]:8080",
+        ] {
+            assert!(is_secure_url(url), "{url}");
+        }
+        for url in [
+            "http://proxy.example",
+            "http://localhost.evil.example",
+            "http://localhost@evil.example",
+            "http://192.168.1.2",
+            "ftp://localhost",
+            "proxy.example",
+            "",
+        ] {
+            assert!(!is_secure_url(url), "{url}");
+        }
+    }
+
+    #[test]
+    fn insecure_base_url_stops_the_request() {
+        let home = std::env::temp_dir().join(format!("plan-usage-codex-insecure-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join("auth.json"), r#"{"tokens":{"access_token":"t"}}"#).unwrap();
+        std::fs::write(home.join("config.toml"), "chatgpt_base_url = \"http://proxy.invalid\"\n").unwrap();
+        let result = from_usage_endpoint(&home, "0");
+        std::fs::remove_dir_all(&home).unwrap();
+        assert!(matches!(result, Err(DirectError::Fetch(FetchError::Failed(m))) if m.contains("https://")));
     }
 
     #[test]

@@ -17,7 +17,7 @@
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
@@ -524,10 +524,24 @@ pub fn parse_usage_endpoint(json: &Value, now: i64) -> Result<Usage, FetchError>
     })
 }
 
+/// `codex app-server`, started in the cache directory so it doesn't pick up
+/// anything from the open project.
+fn app_server_command(tool: &Tool) -> Command {
+    let mut command = tool.command();
+    // A relative CODEX_HOME still means the directory this server reads.
+    if let Some((var, dir)) = &tool.dir_env
+        && let Ok(dir) = std::path::absolute(dir)
+    {
+        command.env(var, dir);
+    }
+    let cwd = crate::cache::Cache::default_dir();
+    let _ = std::fs::create_dir_all(&cwd);
+    command.arg("app-server").current_dir(cwd);
+    command
+}
+
 fn from_app_server(tool: &Tool, renew_token: bool) -> Result<Usage, AppServerFetchError> {
-    let mut child = match tool
-        .command()
-        .arg("app-server")
+    let mut child = match app_server_command(tool)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -901,6 +915,20 @@ mod tests {
                 ("codex_other:primary", "GPT-6 Pro 5h", 70.0, Some(1_000 + 900), false),
             ]
         );
+    }
+
+    #[test]
+    fn app_server_starts_outside_the_project() {
+        let tool = Tool {
+            binary: "codex".into(),
+            dir: PathBuf::from("codex-home"),
+            dir_env: Some(("CODEX_HOME", PathBuf::from("codex-home"))),
+            description: String::new(),
+        };
+        let command = app_server_command(&tool);
+        assert_eq!(command.get_current_dir(), Some(crate::cache::Cache::default_dir().as_path()));
+        let expected = std::env::current_dir().unwrap().join("codex-home");
+        assert!(command.get_envs().any(|(k, v)| k == "CODEX_HOME" && v == Some(expected.as_os_str())));
     }
 
     #[test]

@@ -18,10 +18,10 @@ jobs:
         # One Intel macOS job builds both Apple targets. GitHub's macOS arm64
         # runners are often too scarce to pick up a job at all.
         include:
-          - { name: linux-x86_64, targets: x86_64-unknown-linux-musl, os: ubuntu-latest }
-          - { name: linux-aarch64, targets: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm }
+          - { name: linux-x86_64, targets: x86_64-unknown-linux-musl, os: ubuntu-26.04 }
+          - { name: linux-aarch64, targets: aarch64-unknown-linux-musl, os: ubuntu-26.04-arm }
           - { name: macos, targets: aarch64-apple-darwin x86_64-apple-darwin, os: macos-26-intel }
-          - { name: windows-x86_64, targets: x86_64-pc-windows-msvc, os: windows-latest }
+          - { name: windows-x86_64, targets: x86_64-pc-windows-msvc, os: windows-2025 }
           - { name: windows-aarch64, targets: aarch64-pc-windows-msvc, os: windows-11-arm }
     runs-on: ${{ matrix.os }}
     defaults:
@@ -59,7 +59,7 @@ jobs:
   publish:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     permissions:
       contents: write
     steps:

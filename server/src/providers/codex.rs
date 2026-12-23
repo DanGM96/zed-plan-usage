@@ -161,6 +161,11 @@ fn fetch_with_cli(
     if let DirectError::Auth { message, renew } = direct_err {
         if !app_server_allowed {
             crate::logging::debug(&format!("Codex: {message}; app-server not allowed (ran recently, or use_app_server is off), trying the session logs"));
+            // No token at all and no logs means Codex isn't in use, so hide it
+            // rather than show an error that nothing will clear.
+            if !renew && matches!(from_logs(&sessions_dir(settings, tool), false), Err(FetchError::Absent)) {
+                return done(Err(FetchError::Absent));
+            }
             return done(fall_back_to_logs(settings, tool, current, message));
         }
         crate::logging::info(&format!(
@@ -973,5 +978,24 @@ mod tests {
         let dir = Path::new("/nonexistent/sessions");
         assert!(matches!(from_logs(dir, false), Err(FetchError::Absent)));
         assert!(matches!(from_logs(dir, true), Err(FetchError::Failed(_))));
+    }
+
+    #[test]
+    fn no_sign_in_and_no_logs_hides_codex_without_the_app_server() {
+        let settings = CodexSettings::default();
+        let tool = Tool {
+            binary: "codex".into(),
+            dir: PathBuf::from("/nonexistent/codex-home"),
+            dir_env: None,
+            description: String::new(),
+        };
+        let fetch = |renew| {
+            let err = DirectError::Auth { message: "no Codex auth.json".into(), renew };
+            fetch_with_cli(&settings, &tool, None, false, err).result
+        };
+        // Never signed in: Codex isn't in use.
+        assert!(matches!(fetch(false), Err(FetchError::Absent)));
+        // Signed in, but the token expired: that's worth showing.
+        assert!(matches!(fetch(true), Err(FetchError::Failed(_))));
     }
 }

@@ -3,8 +3,8 @@
 //! Three sources, tried in order:
 //!
 //! 1. ChatGPT's usage endpoint (`/wham/usage`), the same request Codex makes,
-//!    using the token Codex stores in `auth.json`. It's a single small HTTP
-//!    request.
+//!    using the token Codex stores in `auth.json`, or in the keyring when
+//!    Codex is set up that way. It's a single small HTTP request.
 //! 2. The Codex app-server, when that token is missing, expired, or
 //!    rejected. Codex renews the token itself and saves it, so the next direct
 //!    request works again. The server never renews the token on its own:
@@ -188,25 +188,44 @@ struct CodexAuth {
     account_id: Option<String>,
 }
 
+fn auth_err(message: &str) -> DirectError {
+    DirectError::Auth { message: message.into(), renew: false }
+}
+
+/// Codex's credentials: `auth.json`, or the system keyring when Codex is set
+/// to keep them there.
 fn read_auth(home: &Path) -> Result<CodexAuth, DirectError> {
-    let auth_err = |message: &str| DirectError::Auth { message: message.into(), renew: false };
+    let json = match read_auth_file(home)? {
+        Some(json) => json,
+        None => {
+            let store = read_config(home).and_then(|config| top_level_value(&config, "cli_auth_credentials_store"));
+            match store.as_deref() {
+                // `auto` uses the keyring when there is one, else auth.json.
+                Some("keyring" | "auto") => read_keyring_auth(home)?,
+                _ => return Err(auth_err("no Codex auth.json")),
+            }
+        }
+    };
+    parse_auth(&json)
+}
+
+fn read_auth_file(home: &Path) -> Result<Option<Value>, DirectError> {
     let path = home.join("auth.json");
     // Codex rewrites this file when it renews the token; retry a torn read.
-    let mut json = Value::Null;
     for attempt in 0..3 {
         match std::fs::read_to_string(&path) {
             Ok(text) => match serde_json::from_str::<Value>(&text) {
-                Ok(value) => {
-                    json = value;
-                    break;
-                }
+                Ok(value) => return Ok(Some(value)),
                 Err(_) if attempt < 2 => thread::sleep(Duration::from_millis(100)),
                 Err(_) => return Err(auth_err("can't parse Codex auth.json")),
             },
-            // Missing: Codex may keep credentials in the system keyring.
-            Err(_) => return Err(auth_err("no Codex auth.json")),
+            Err(_) => return Ok(None),
         }
     }
+    Ok(None)
+}
+
+fn parse_auth(json: &Value) -> Result<CodexAuth, DirectError> {
     let tokens = &json["tokens"];
     let access_token = tokens["access_token"].as_str().filter(|t| !t.is_empty());
     if json["auth_mode"].as_str() == Some("apikey")
@@ -216,20 +235,73 @@ fn read_auth(home: &Path) -> Result<CodexAuth, DirectError> {
         return Err(DirectError::Fetch(FetchError::Absent));
     }
     Ok(CodexAuth {
-        access_token: access_token.ok_or_else(|| auth_err("no ChatGPT token in Codex auth.json"))?.to_owned(),
+        access_token: access_token.ok_or_else(|| auth_err("no ChatGPT token in Codex's credentials"))?.to_owned(),
         account_id: tokens["account_id"].as_str().map(str::to_owned),
     })
 }
 
-/// `chatgpt_base_url` from Codex's `config.toml`, if set at the top level.
-fn configured_base_url(config: &str) -> Option<String> {
+const KEYRING_SERVICE: &str = "Codex Auth";
+
+/// The keyring account Codex files its credentials under: `cli|` and the
+/// first 16 hex digits of the SHA-256 of its canonical home path.
+pub fn keyring_account(home: &Path) -> String {
+    let canonical = home.canonicalize().unwrap_or_else(|_| home.to_path_buf());
+    format!("cli|{}", crate::keyring::sha256_prefix(&canonical.to_string_lossy(), 16))
+}
+
+/// Codex's credentials from the keyring, as the JSON it would write to
+/// auth.json. Newer Codex versions may instead encrypt them into a file
+/// under its home; then nothing is found here and the app-server reads them.
+fn read_keyring_auth(home: &Path) -> Result<Value, DirectError> {
+    use crate::keyring::Lookup;
+    let secret = match keyring_lookup(&keyring_account(home)) {
+        Lookup::Found(secret) => secret,
+        Lookup::NotFound => return Err(auth_err("no Codex token in auth.json or the keyring")),
+        Lookup::Locked => return Err(auth_err("Codex's token is in a locked keyring")),
+        Lookup::Failed(msg) => return Err(auth_err(&msg)),
+    };
+    serde_json::from_slice(&secret).map_err(|_| auth_err("can't parse Codex's credentials from the keyring"))
+}
+
+#[cfg(all(unix, not(target_vendor = "apple")))]
+fn keyring_lookup(account: &str) -> crate::keyring::Lookup {
+    crate::keyring::find(&[("service", KEYRING_SERVICE), ("username", account)], |_| true)
+}
+
+/// The `keyring` crate names Windows credentials `<account>.<service>` and
+/// stores the secret as UTF-16.
+#[cfg(windows)]
+fn keyring_lookup(account: &str) -> crate::keyring::Lookup {
+    use crate::keyring::Lookup;
+    match crate::keyring::read_generic(&format!("{account}.{KEYRING_SERVICE}")) {
+        Lookup::Found(blob) => match crate::keyring::utf16_to_string(&blob) {
+            Some(text) => Lookup::Found(text.into_bytes()),
+            None => Lookup::Failed("Codex's credential isn't UTF-16 text".into()),
+        },
+        other => other,
+    }
+}
+
+/// Codex's Keychain item only lets Codex read it without a prompt, so leave
+/// it to the app-server.
+#[cfg(target_os = "macos")]
+fn keyring_lookup(_account: &str) -> crate::keyring::Lookup {
+    crate::keyring::Lookup::Failed("Codex keeps its token in the Keychain; asking Codex for it".into())
+}
+
+fn read_config(home: &Path) -> Option<String> {
+    std::fs::read_to_string(home.join("config.toml")).ok()
+}
+
+/// A string value set at the top level of Codex's `config.toml`.
+fn top_level_value(config: &str, wanted: &str) -> Option<String> {
     for line in config.lines() {
         let line = line.trim();
         if line.starts_with('[') {
             break; // past the top-level keys
         }
         let Some((key, value)) = line.split_once('=') else { continue };
-        if key.trim() == "chatgpt_base_url" {
+        if key.trim() == wanted {
             let value = value.split('#').next().unwrap_or("").trim();
             return Some(value.trim_matches(|c| c == '"' || c == '\'').to_owned());
         }
@@ -288,9 +360,8 @@ enum ZedSignIn {
 }
 
 fn request_usage(auth: &CodexAuth, home: &Path, cli_version: &str) -> Result<Usage, DirectError> {
-    let base_url = std::fs::read_to_string(home.join("config.toml"))
-        .ok()
-        .and_then(|config| configured_base_url(&config))
+    let base_url = read_config(home)
+        .and_then(|config| top_level_value(&config, "chatgpt_base_url"))
         .unwrap_or_else(|| DEFAULT_CHATGPT_BASE_URL.to_owned());
     let url = usage_url(&base_url);
 
@@ -779,9 +850,17 @@ mod tests {
     #[test]
     fn reads_base_url_from_top_level_config_only() {
         let config = "model = \"x\"\nchatgpt_base_url = \"https://example.com/backend-api\" # proxy\n";
-        assert_eq!(configured_base_url(config).as_deref(), Some("https://example.com/backend-api"));
+        assert_eq!(top_level_value(config, "chatgpt_base_url").as_deref(), Some("https://example.com/backend-api"));
         let nested = "[profiles.work]\nchatgpt_base_url = \"https://nested.example\"\n";
-        assert_eq!(configured_base_url(nested), None);
+        assert_eq!(top_level_value(nested, "chatgpt_base_url"), None);
+    }
+
+    #[test]
+    fn keyring_account_matches_codex() {
+        // Codex hashes the canonical path; a missing path is hashed as given.
+        let home = Path::new("/nonexistent/plan-usage/.codex");
+        let expected = format!("cli|{}", crate::keyring::sha256_prefix("/nonexistent/plan-usage/.codex", 16));
+        assert_eq!(keyring_account(home), expected);
     }
 
     fn temp_dir(name: &str) -> PathBuf {
@@ -807,6 +886,11 @@ mod tests {
         .unwrap();
         let auth = read_auth(&dir).ok().unwrap();
         assert_eq!((auth.access_token.as_str(), auth.account_id.as_deref()), ("t", Some("a")));
+
+        // Keyring storage with nothing stored for this home: the app-server's turn.
+        std::fs::remove_file(dir.join("auth.json")).unwrap();
+        std::fs::write(dir.join("config.toml"), "cli_auth_credentials_store = \"keyring\"\n").unwrap();
+        assert!(matches!(read_auth(&dir), Err(DirectError::Auth { renew: false, .. })));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

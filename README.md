@@ -38,7 +38,11 @@ The server reads usage from these sources:
   and after that you need to run `claude auth login`.
 - **Codex** uses ChatGPT's usage endpoint (`/wham/usage`), the same request
   Codex makes, with the token Codex stores in `~/.codex/auth.json` (or
-  `$CODEX_HOME/auth.json`). It also honours `chatgpt_base_url` in Codex's
+  `$CODEX_HOME/auth.json`). When Codex's `cli_auth_credentials_store` is
+  `keyring` or `auto`, the server reads the token from Secret Service on Linux
+  or Credential Manager on Windows instead. On macOS, Codex's Keychain item
+  only lets Codex read it without a prompt, so the server asks
+  `codex app-server` for usage instead. It also honours `chatgpt_base_url` in Codex's
   `config.toml`. The server never renews this token either. When it's missing,
   expired, or rejected, the server starts `codex app-server` once and asks
   Codex to renew it, so you never need to run anything by hand. The

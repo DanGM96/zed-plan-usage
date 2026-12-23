@@ -137,7 +137,7 @@ mod keychain {
 
     /// `security -w` prints a password as hex when it isn't plain text.
     fn decode(output: &str) -> Vec<u8> {
-        let is_hex = !output.is_empty() && output.len() % 2 == 0 && output.bytes().all(|b| b.is_ascii_hexdigit());
+        let is_hex = !output.is_empty() && output.len().is_multiple_of(2) && output.bytes().all(|b| b.is_ascii_hexdigit());
         if is_hex && !output.starts_with('{') {
             let bytes: Option<Vec<u8>> = (0..output.len())
                 .step_by(2)

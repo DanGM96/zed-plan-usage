@@ -41,7 +41,7 @@ shown are the defaults. Changes apply without restarting Zed.
 | Setting | Meaning |
 | --- | --- |
 | `display_mode` | `compact` shows the shortest window per provider. `standard` shows every main window. `full` adds the plan, reset countdowns, and per-model weekly limits. |
-| `refresh_interval_seconds` | How often each provider is fetched. The minimum is 30. When a provider keeps answering HTTP 429, the server doubles its interval each time, up to 16 times or 30 minutes, and undoes one doubling for each hour without a 429. |
+| `refresh_interval_seconds` | How often each provider is fetched, from 30 seconds to a day. When a provider keeps answering HTTP 429, the server doubles its interval each time, up to 16 times or 30 minutes. Once fetches succeed again, it undoes one doubling per hour. |
 | `warning_threshold`, `error_threshold` | Percentages at which a window gets a `!` or `!!` marker and, if `alerts` is on, a Zed notification. Each alert fires once per window per reset period. |
 | `alerts` | Show a notification when a window crosses a threshold. |
 | `show_pace` | Mark windows with `↑` when usage so far is on track to pass 100% before the window resets. |

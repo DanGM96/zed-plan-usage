@@ -124,6 +124,10 @@ impl Default for CodexSettings {
 /// Shortest refresh interval allowed, so a typo can't hammer the endpoints.
 pub const MIN_INTERVAL_SECS: u64 = 30;
 
+/// Longest refresh interval allowed. Keeps the interval arithmetic, which
+/// doubles it after rate limits, far from overflowing.
+pub const MAX_INTERVAL_SECS: u64 = 24 * 60 * 60;
+
 impl Settings {
     /// One-line summary for the log.
     pub fn summary(&self) -> String {
@@ -158,7 +162,7 @@ impl Settings {
             crate::logging::warn(&format!("ignoring invalid settings, using defaults: {err}"));
             Settings::default()
         });
-        settings.refresh_interval_seconds = settings.refresh_interval_seconds.max(MIN_INTERVAL_SECS);
+        settings.refresh_interval_seconds = settings.refresh_interval_seconds.clamp(MIN_INTERVAL_SECS, MAX_INTERVAL_SECS);
         settings
     }
 }
@@ -196,6 +200,8 @@ mod tests {
         })));
         assert_eq!(Claude.refresh_interval(&s), 300);
         assert_eq!(Codex.refresh_interval(&s), MIN_INTERVAL_SECS as i64);
+        let huge = Settings::from_value(Some(&json!({ "claude": { "refresh_interval_seconds": u64::MAX } })));
+        assert_eq!(Claude.refresh_interval(&huge), MAX_INTERVAL_SECS as i64);
         assert_eq!(s.codex.binary, "/x/codex");
         assert!(s.codex.common.enabled);
     }

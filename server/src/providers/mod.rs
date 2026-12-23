@@ -19,7 +19,7 @@ pub mod zed_chatgpt;
 
 use std::collections::HashMap;
 
-use crate::settings::{MIN_INTERVAL_SECS, ProviderSettings, Settings};
+use crate::settings::{MAX_INTERVAL_SECS, MIN_INTERVAL_SECS, ProviderSettings, Settings};
 use crate::tools::Tool;
 use crate::usage::{Fetched, Usage};
 
@@ -53,7 +53,7 @@ pub trait UsageProvider: Sync {
             .common(settings)
             .refresh_interval_seconds
             .unwrap_or(settings.refresh_interval_seconds);
-        secs.max(MIN_INTERVAL_SECS) as i64
+        secs.clamp(MIN_INTERVAL_SECS, MAX_INTERVAL_SECS) as i64
     }
 
     /// Finds the provider's CLI and credentials for this poll. Runs on every

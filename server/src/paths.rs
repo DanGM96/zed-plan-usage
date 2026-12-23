@@ -2,6 +2,7 @@
 //! and, for Zed's own directories, the rules in Zed's `paths` crate.
 
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 pub fn home_dir() -> PathBuf {
     std::env::home_dir().unwrap_or_else(|| PathBuf::from("/"))
@@ -70,9 +71,38 @@ pub fn zed_config_dir() -> PathBuf {
 
 const APP_DIR: &str = "zed-plan-usage";
 
+/// The directory Zed gives the extension, passed as `--data-dir`. When set,
+/// the cache and the log live inside it instead of the OS's directories.
+static DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+/// Reads `--data-dir <dir>` from the command line. Call once, before using
+/// `cache_dir` or `log_dir`.
+pub fn init_data_dir(args: impl IntoIterator<Item = String>) {
+    if let Some(dir) = parse_data_dir(args) {
+        let _ = DATA_DIR.set(dir);
+    }
+}
+
+/// The absolute path after `--data-dir`, or in `--data-dir=<dir>`. Other
+/// arguments are ignored.
+fn parse_data_dir(args: impl IntoIterator<Item = String>) -> Option<PathBuf> {
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        let value = match arg.strip_prefix("--data-dir=") {
+            Some(value) => Some(value.to_owned()),
+            None if arg == "--data-dir" => args.next(),
+            None => continue,
+        };
+        return value.map(PathBuf::from).filter(|dir| dir.is_absolute());
+    }
+    None
+}
+
 /// Where the servers keep their shared state.
 pub fn cache_dir() -> PathBuf {
-    if cfg!(windows) {
+    if let Some(dir) = DATA_DIR.get() {
+        dir.join("cache")
+    } else if cfg!(windows) {
         local_app_data().join(APP_DIR).join("cache")
     } else if cfg!(target_os = "macos") {
         home_dir().join("Library").join("Caches").join(APP_DIR)
@@ -85,7 +115,9 @@ pub fn cache_dir() -> PathBuf {
 
 /// Where the servers write their log.
 pub fn log_dir() -> PathBuf {
-    if cfg!(windows) {
+    if let Some(dir) = DATA_DIR.get() {
+        dir.join("logs")
+    } else if cfg!(windows) {
         local_app_data().join(APP_DIR).join("logs")
     } else if cfg!(target_os = "macos") {
         home_dir().join("Library").join("Logs").join(APP_DIR)
@@ -121,5 +153,17 @@ mod tests {
         assert_eq!(expand_home("~/x"), home_dir().join("x"));
         assert_eq!(expand_home("/abs/x"), PathBuf::from("/abs/x"));
         assert_eq!(expand_home("~user/x"), PathBuf::from("~user/x"));
+    }
+
+    #[test]
+    fn data_dir_argument() {
+        let dir = home_dir().join("work");
+        let parse = |args: &[&str]| parse_data_dir(args.iter().map(|a| a.to_string()));
+        let text = dir.display().to_string();
+        assert_eq!(parse(&["--data-dir", &text]), Some(dir.clone()));
+        assert_eq!(parse(&["--verbose", &format!("--data-dir={text}")]), Some(dir));
+        assert_eq!(parse(&["--data-dir", "relative"]), None);
+        assert_eq!(parse(&["--data-dir"]), None);
+        assert_eq!(parse(&[]), None);
     }
 }

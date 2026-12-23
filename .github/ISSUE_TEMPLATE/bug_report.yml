@@ -46,9 +46,9 @@ body:
       description: |
         Set `"log_level": "debug"` in the settings, wait for the problem to happen again, then attach `server.log`. Hovering an error in the indicator shows where it is. Otherwise:
 
-        - Linux: `~/.local/state/zed-plan-usage/` (or `$XDG_STATE_HOME/zed-plan-usage/`)
-        - macOS: `~/Library/Logs/zed-plan-usage/`
-        - Windows: `%LOCALAPPDATA%\zed-plan-usage\logs\`
+        - Linux: `~/.local/share/zed/extensions/work/ai-plan-usage/logs/`
+        - macOS: `~/Library/Application Support/Zed/extensions/work/ai-plan-usage/logs/`
+        - Windows: `%LOCALAPPDATA%\Zed\extensions\work\ai-plan-usage\logs\`
 
         Also attach `server.log.1` if the problem started earlier, and any `unparsed-*-response.json` in the same directory. Drag the files into this box or paste the relevant lines.
     validations:

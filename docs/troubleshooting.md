@@ -23,11 +23,12 @@ can't use it:
 
 ## Reading the log
 
-Every server process writes to `server.log` in the log directory below. The
-same lines appear in Zed under `dev: open language server logs` →
-`plan-usage`, but only the file survives a restart. Each line shows the time,
-the process id, and the level. Once the file passes 1 MB, it moves to
-`server.log.1`, replacing the previous one.
+Every server process writes to `server.log` in the `logs/` directory listed
+under [Where files live](#where-files-live). The same lines appear in Zed
+under `dev: open language server logs` → `plan-usage`, but only the file
+survives a restart. Each line shows the time, the process id, and the level.
+Once the file passes 1 MB, it moves to `server.log.1`, replacing the previous
+one.
 
 At the default `info` level, the log records what changes:
 
@@ -59,7 +60,7 @@ and attach the log. It's the quickest way to see what went wrong.
 
 1. Set `"log_level": "debug"` in the settings, wait for the problem to happen
    again, then set it back.
-2. Attach `server.log` from the log directory below, and `server.log.1` if
+2. Attach `server.log` from the `logs/` directory below, and `server.log.1` if
    the problem started before the last rotation. When the indicator shows an
    error, hovering it also shows the log's path.
 3. Attach any `unparsed-claude-response.json` or
@@ -73,8 +74,15 @@ before posting and replace anything you'd rather keep private.
 
 ## Where files live
 
-| OS | Shared state | Log |
-| --- | --- | --- |
-| Linux | `~/.cache/zed-plan-usage/` (or `$XDG_CACHE_HOME`) | `~/.local/state/zed-plan-usage/` (or `$XDG_STATE_HOME`) |
-| macOS | `~/Library/Caches/zed-plan-usage/` | `~/Library/Logs/zed-plan-usage/` |
-| Windows | `%LOCALAPPDATA%\zed-plan-usage\cache\` | `%LOCALAPPDATA%\zed-plan-usage\logs\` |
+The server keeps its shared state in `cache/` and its log in `logs/`, both
+inside the directory Zed gives the extension:
+
+| OS | Directory |
+| --- | --- |
+| Linux | `~/.local/share/zed/extensions/work/ai-plan-usage/` (or under `$XDG_DATA_HOME/zed/`) |
+| macOS | `~/Library/Application Support/Zed/extensions/work/ai-plan-usage/` |
+| Windows | `%LOCALAPPDATA%\Zed\extensions\work\ai-plan-usage\` |
+
+A server started outside Zed, without `--data-dir`, uses the OS's cache and
+log directories instead, such as `~/.cache/zed-plan-usage/` and
+`~/.local/state/zed-plan-usage/` on Linux.

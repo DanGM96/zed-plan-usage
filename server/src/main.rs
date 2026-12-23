@@ -45,6 +45,7 @@ enum Event {
 }
 
 fn main() {
+    paths::init_data_dir(std::env::args().skip(1));
     logging::init(logging::default_dir(), logging::Level::Info);
     std::panic::set_hook(Box::new(|info| {
         let backtrace = std::backtrace::Backtrace::force_capture();

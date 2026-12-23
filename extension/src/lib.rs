@@ -111,6 +111,14 @@ fn previous_download(exe: &str) -> Option<String> {
         .find(|binary| fs::metadata(binary).is_ok_and(|m| m.is_file()))
 }
 
+/// The extension's work directory as a host path. Zed sets `PWD` to it.
+fn work_dir() -> Option<String> {
+    std::env::var("PWD")
+        .ok()
+        .or_else(|| std::env::current_dir().ok().map(|dir| dir.to_string_lossy().into_owned()))
+        .filter(|dir| !dir.is_empty() && dir != "/")
+}
+
 fn remove_other_versions(keep: &str) {
     let Ok(entries) = fs::read_dir(".") else { return };
     for entry in entries.flatten() {
@@ -137,10 +145,15 @@ impl zed::Extension for PlanUsageExtension {
         let mut env = worktree.shell_env();
 
         let configured_path = binary.as_ref().and_then(|b| b.path.clone());
-        let args = binary
+        let mut args = binary
             .as_ref()
             .and_then(|b| b.arguments.clone())
             .unwrap_or_default();
+        // Keep the server's cache and log in the directory Zed gives this
+        // extension.
+        if let Some(dir) = work_dir() {
+            args.extend(["--data-dir".to_owned(), dir]);
+        }
         if let Some(extra_env) = binary.and_then(|b| b.env) {
             env.extend(extra_env);
         }

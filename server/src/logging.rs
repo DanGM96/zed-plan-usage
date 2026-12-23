@@ -60,11 +60,7 @@ static LEVEL: AtomicU8 = AtomicU8::new(Level::Info as u8);
 static DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
 
 pub fn default_dir() -> PathBuf {
-    std::env::var_os("XDG_STATE_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .unwrap_or_else(|| crate::paths::home_dir().join(".local").join("state"))
-        .join("zed-plan-usage")
+    crate::paths::log_dir()
 }
 
 /// Starts logging to files in `dir`. Without this, logs only go to stderr.

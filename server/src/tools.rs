@@ -184,12 +184,7 @@ fn zed_agent_env(ids: &[&str]) -> AgentEnv {
 }
 
 fn zed_settings_path() -> PathBuf {
-    std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .unwrap_or_else(|| paths::home_dir().join(".config"))
-        .join("zed")
-        .join("settings.json")
+    paths::zed_config_dir().join("settings.json")
 }
 
 /// Zed's user settings, re-read only when the file changes.

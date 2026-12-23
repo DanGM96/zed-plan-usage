@@ -31,9 +31,7 @@ pub fn zed_data_dir() -> PathBuf {
     if cfg!(target_os = "macos") {
         home_dir().join("Library").join("Application Support").join("Zed")
     } else if cfg!(windows) {
-        env_dir("LOCALAPPDATA")
-            .unwrap_or_else(|| home_dir().join("AppData").join("Local"))
-            .join("Zed")
+        local_app_data().join("Zed")
     } else {
         // Zed in a Flatpak keeps using the host's directories.
         env_dir("FLATPAK_XDG_DATA_HOME")
@@ -41,6 +39,54 @@ pub fn zed_data_dir() -> PathBuf {
             .unwrap_or_else(|| home_dir().join(".local").join("share"))
             .join("zed")
     }
+}
+
+/// Zed's config directory, holding `settings.json`.
+pub fn zed_config_dir() -> PathBuf {
+    if cfg!(windows) {
+        env_dir("APPDATA")
+            .unwrap_or_else(|| home_dir().join("AppData").join("Roaming"))
+            .join("Zed")
+    } else if cfg!(target_os = "macos") {
+        home_dir().join(".config").join("zed")
+    } else {
+        env_dir("FLATPAK_XDG_CONFIG_HOME")
+            .or_else(|| env_dir("XDG_CONFIG_HOME"))
+            .unwrap_or_else(|| home_dir().join(".config"))
+            .join("zed")
+    }
+}
+
+const APP_DIR: &str = "zed-plan-usage";
+
+/// Where the servers keep their shared state.
+pub fn cache_dir() -> PathBuf {
+    if cfg!(windows) {
+        local_app_data().join(APP_DIR).join("cache")
+    } else if cfg!(target_os = "macos") {
+        home_dir().join("Library").join("Caches").join(APP_DIR)
+    } else {
+        env_dir("XDG_CACHE_HOME")
+            .unwrap_or_else(|| home_dir().join(".cache"))
+            .join(APP_DIR)
+    }
+}
+
+/// Where the servers write their log.
+pub fn log_dir() -> PathBuf {
+    if cfg!(windows) {
+        local_app_data().join(APP_DIR).join("logs")
+    } else if cfg!(target_os = "macos") {
+        home_dir().join("Library").join("Logs").join(APP_DIR)
+    } else {
+        env_dir("XDG_STATE_HOME")
+            .unwrap_or_else(|| home_dir().join(".local").join("state"))
+            .join(APP_DIR)
+    }
+}
+
+fn local_app_data() -> PathBuf {
+    env_dir("LOCALAPPDATA").unwrap_or_else(|| home_dir().join("AppData").join("Local"))
 }
 
 /// The newest entry in `dir` whose name starts with `prefix`, by

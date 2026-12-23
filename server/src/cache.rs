@@ -121,11 +121,7 @@ impl Cache {
     }
 
     pub fn default_dir() -> PathBuf {
-        std::env::var_os("XDG_CACHE_HOME")
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-            .unwrap_or_else(|| crate::paths::home_dir().join(".cache"))
-            .join("zed-plan-usage")
+        crate::paths::cache_dir()
     }
 
     /// Runs `f` on the shared state while holding the lock, then saves it if

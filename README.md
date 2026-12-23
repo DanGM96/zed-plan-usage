@@ -81,9 +81,16 @@ so each CLI renews the token where the server reads it. The log records where
 each value came from, e.g. `Codex: binary /usr/bin/codex (CODEX_PATH in
 agent_servers.codex-acp), dir /home/me/.codex (default)`.
 
-Zed starts one server per open project. The servers share state in
-`~/.cache/zed-plan-usage/`, so each provider is fetched once per refresh
-interval no matter how many windows are open.
+Zed starts one server per open project. The servers share state in a cache
+directory, so each provider is fetched once per refresh interval no matter how
+many windows are open. The server finds Zed's own settings where Zed keeps
+them, including in a Flatpak.
+
+| OS | Shared state | Log |
+| --- | --- | --- |
+| Linux | `~/.cache/zed-plan-usage/` (or `$XDG_CACHE_HOME`) | `~/.local/state/zed-plan-usage/` (or `$XDG_STATE_HOME`) |
+| macOS | `~/Library/Caches/zed-plan-usage/` | `~/Library/Logs/zed-plan-usage/` |
+| Windows | `%LOCALAPPDATA%\zed-plan-usage\cache\` | `%LOCALAPPDATA%\zed-plan-usage\logs\` |
 
 ## Install
 
@@ -151,10 +158,10 @@ shown are the defaults. Changes apply without restarting Zed.
 
 ## Troubleshooting
 
-Every server process writes to `~/.local/state/zed-plan-usage/server.log` (or
-`$XDG_STATE_HOME/zed-plan-usage/`). The same lines appear in Zed under
-`dev: open language server logs` → `plan-usage`, but only the file survives a
-restart. Each line shows the time, the process id, and the level. Once the file
+Every server process writes to `server.log` in the log directory listed in
+[Which CLIs and credentials](#which-clis-and-credentials). The same lines
+appear in Zed under `dev: open language server logs` → `plan-usage`, but only
+the file survives a restart. Each line shows the time, the process id, and the level. Once the file
 passes 1 MB, it moves to `server.log.1`, replacing the previous one.
 
 At the default `info` level, the log records what changes:
@@ -186,8 +193,7 @@ can't use it:
 - Claude through an API key, Amazon Bedrock, or Google Vertex AI has no plan
   limits. Claude shows as not in use.
 - A token from `claude setup-token`, passed in `CLAUDE_CODE_OAUTH_TOKEN`, only
-  lives in that variable, and it's made for running models rather than
-  reading account details. The server doesn't use it.
+  lives in that variable. The server doesn't read it.
 - Codex signed in with an API key has no plan limits.
 - Remote projects (SSH, WSL, dev containers) run the language server on the
   remote machine, so it reads that machine's credentials. Usage appears there

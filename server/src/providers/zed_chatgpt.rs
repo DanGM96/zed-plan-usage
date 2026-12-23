@@ -85,8 +85,10 @@ fn lookup() -> Lookup {
 }
 
 fn parse_secret(secret: &[u8]) -> Result<ZedToken, ReadError> {
+    // Leave out serde's message: it can quote the value it rejected, which
+    // here could be a token.
     let token: ZedToken = serde_json::from_slice(secret)
-        .map_err(|err| ReadError::Failed(format!("unexpected format for Zed's ChatGPT credentials: {err}")))?;
+        .map_err(|_| ReadError::Failed("unexpected format for Zed's ChatGPT credentials".into()))?;
     if token.access_token.is_empty() {
         return Err(ReadError::Failed("Zed's ChatGPT credentials have no access token".into()));
     }
@@ -105,6 +107,13 @@ mod tests {
         assert!(token.expired(5000) && !token.expired(4999));
 
         assert!(matches!(parse_secret(b"not json"), Err(ReadError::Failed(_))));
+        // The error must not repeat any part of the secret.
+        for secret in [r#""hidden""#, r#"{"access_token":"a","expires_at_ms":"hidden"}"#] {
+            let Err(ReadError::Failed(message)) = parse_secret(secret.as_bytes()) else {
+                panic!("expected a format error");
+            };
+            assert!(!message.contains("hidden"), "{message}");
+        }
         assert!(matches!(
             parse_secret(br#"{"access_token":"","refresh_token":"r","expires_at_ms":1}"#),
             Err(ReadError::Failed(_))

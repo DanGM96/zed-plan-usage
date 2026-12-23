@@ -74,6 +74,47 @@ pub fn fetch(
         Err(err) => err,
     };
 
+    // The CLI's token is missing or unusable: try Zed's own ChatGPT sign-in
+    // before starting the CLI.
+    let mut zed_problem = None;
+    if matches!(direct_err, DirectError::Auth { .. }) && settings.use_zed_sign_in {
+        match from_zed_sign_in(home, cli_version) {
+            Ok(usage) => {
+                crate::logging::debug("Codex: used the token from Zed's ChatGPT sign-in");
+                return done(Ok(usage));
+            }
+            Err(ZedSignIn::NotSignedIn) => crate::logging::debug("Codex: no ChatGPT sign-in from Zed in the keyring"),
+            Err(ZedSignIn::Fetch(err @ FetchError::RateLimited { .. })) => return done(Err(err)),
+            Err(ZedSignIn::Fetch(err)) => zed_problem = Some(format!("with Zed's ChatGPT sign-in: {err:?}")),
+            Err(ZedSignIn::Unusable(msg)) => zed_problem = Some(msg),
+        }
+        if let Some(problem) = &zed_problem {
+            crate::logging::debug(&format!("Codex: {problem}"));
+        }
+    }
+    let fetched = fetch_with_cli(settings, tool, current, app_server_allowed, direct_err);
+    // Without the CLI, a Zed sign-in that can't be used right now is an
+    // error to show, not "Codex not in use".
+    match (fetched.result, zed_problem) {
+        (Err(FetchError::Absent), Some(problem)) => Fetched {
+            result: Err(FetchError::Failed(problem)),
+            started_helper: fetched.started_helper,
+        },
+        (result, _) => Fetched { result, started_helper: fetched.started_helper },
+    }
+}
+
+/// The CLI fallbacks: `codex app-server` to renew the token, then the
+/// session logs.
+fn fetch_with_cli(
+    settings: &CodexSettings,
+    tool: &Tool,
+    current: Option<&Usage>,
+    app_server_allowed: bool,
+    direct_err: DirectError,
+) -> Fetched {
+    let done = |result| Fetched { result, started_helper: false };
+
     if let DirectError::Auth { message, renew } = direct_err {
         if !app_server_allowed {
             crate::logging::debug(&format!("Codex: {message}; app-server ran recently, trying the session logs"));
@@ -208,6 +249,45 @@ fn usage_url(base_url: &str) -> String {
 
 fn from_usage_endpoint(home: &Path, cli_version: &str) -> Result<Usage, DirectError> {
     let auth = read_auth(home)?;
+    request_usage(&auth, home, cli_version)
+}
+
+/// Uses the token from Zed's own ChatGPT sign-in, for people who sign in
+/// through Zed instead of the Codex CLI. Returns the reason it couldn't.
+fn from_zed_sign_in(home: &Path, cli_version: &str) -> Result<Usage, ZedSignIn> {
+    let token = match crate::zed_chatgpt::read_token() {
+        Ok(token) => token,
+        Err(crate::zed_chatgpt::ReadError::NotSignedIn) => return Err(ZedSignIn::NotSignedIn),
+        Err(crate::zed_chatgpt::ReadError::Locked) => {
+            return Err(ZedSignIn::Unusable("Zed's ChatGPT sign-in is in a locked keyring".into()));
+        }
+        Err(crate::zed_chatgpt::ReadError::Failed(msg)) => return Err(ZedSignIn::Unusable(msg)),
+    };
+    if token.expired(jiff::Timestamp::now().as_millisecond()) {
+        return Err(ZedSignIn::Unusable(
+            "Zed's ChatGPT token expired; Zed renews it the next time it uses ChatGPT".into(),
+        ));
+    }
+    let auth = CodexAuth {
+        access_token: token.access_token,
+        account_id: token.account_id,
+    };
+    match request_usage(&auth, home, cli_version) {
+        Ok(usage) => Ok(usage),
+        Err(DirectError::Auth { .. }) => Err(ZedSignIn::Unusable("Zed's ChatGPT token was rejected".into())),
+        Err(DirectError::Fetch(err)) => Err(ZedSignIn::Fetch(err)),
+    }
+}
+
+enum ZedSignIn {
+    NotSignedIn,
+    /// Signed in, but the token can't be used now; the message says why.
+    Unusable(String),
+    /// The request itself failed (network, HTTP 429, format change).
+    Fetch(FetchError),
+}
+
+fn request_usage(auth: &CodexAuth, home: &Path, cli_version: &str) -> Result<Usage, DirectError> {
     let base_url = std::fs::read_to_string(home.join("config.toml"))
         .ok()
         .and_then(|config| configured_base_url(&config))

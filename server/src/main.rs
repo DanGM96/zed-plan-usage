@@ -13,6 +13,7 @@ mod logging;
 mod settings;
 mod tools;
 mod usage;
+mod zed_chatgpt;
 
 use std::path::PathBuf;
 use std::sync::mpsc::{self, RecvTimeoutError};

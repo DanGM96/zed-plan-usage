@@ -43,6 +43,14 @@ The server reads usage from these sources:
   app-server runs at most once every 20 minutes. If both fail, the server
   falls back to the newest `rate_limits` record that Codex writes to
   `~/.codex/sessions` after each turn.
+- **Zed's ChatGPT sign-in:** Zed's ChatGPT Subscription provider keeps its own
+  token in the system keyring (Secret Service, e.g. GNOME Keyring or KDE
+  Wallet). It's the same account login Codex uses, so when the Codex CLI's
+  token is missing or unusable, the server reads Zed's token and makes the
+  same usage request. People who only sign in through Zed get Codex usage
+  without installing the Codex CLI. The server never renews this token, since
+  Zed renews it whenever it uses ChatGPT. It skips a locked keyring rather than
+  show a password prompt. Linux only.
 
 ### Which CLIs and credentials
 
@@ -108,7 +116,7 @@ shown are the defaults. Changes apply without restarting Zed.
       "alerts": true,
       "log_level": "info",
       "claude": { "enabled": true, "credentials_path": "", "binary": "" },
-      "codex": { "enabled": true, "binary": "", "sessions_path": "" }
+      "codex": { "enabled": true, "binary": "", "sessions_path": "", "use_zed_sign_in": true }
     }
   }
 }
@@ -124,6 +132,7 @@ shown are the defaults. Changes apply without restarting Zed.
 | `claude.credentials_path` | Read the Claude token from another file. By default it's `.credentials.json` in Claude's config directory. |
 | `claude.binary` | Claude Code command, used for its version and to renew the token. Empty means automatic, see [Which CLIs and credentials](#which-clis-and-credentials). |
 | `codex.binary` | Codex command, used for its version and to start `codex app-server` when the token needs renewing. Empty means automatic. |
+| `codex.use_zed_sign_in` | Use Zed's ChatGPT sign-in when the Codex CLI's token is missing or unusable. |
 | `codex.sessions_path` | Read Codex usage only from the logs in this directory, skipping the live account. |
 
 ## Reading the indicator

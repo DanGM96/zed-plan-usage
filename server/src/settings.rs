@@ -46,6 +46,8 @@ pub struct CodexSettings {
     /// Codex command. Empty: `CODEX_PATH`, then `codex`.
     pub binary: String,
     pub sessions_path: String,
+    /// Fall back to the token from Zed's own ChatGPT sign-in.
+    pub use_zed_sign_in: bool,
 }
 
 impl Default for Settings {
@@ -79,6 +81,7 @@ impl Default for CodexSettings {
             enabled: true,
             binary: String::new(),
             sessions_path: String::new(),
+            use_zed_sign_in: true,
         }
     }
 }

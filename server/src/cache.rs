@@ -41,7 +41,7 @@ pub struct Entry {
     /// Last time this provider ran a helper process to renew its token
     /// (`claude -p "/usage"` or `codex app-server`), to limit how often
     /// that happens.
-    #[serde(default, alias = "app_server_at")]
+    #[serde(default)]
     pub helper_at: Option<i64>,
 }
 

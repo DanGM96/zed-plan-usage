@@ -52,6 +52,25 @@ tokens redacted. That file shows what the parser needs to handle.
 
 The log never contains tokens.
 
+## Reporting a problem
+
+[Open an issue](https://github.com/DanGM96/zed-plan-usage/issues/new/choose)
+and attach the log. It's the quickest way to see what went wrong.
+
+1. Set `"log_level": "debug"` in the settings, wait for the problem to happen
+   again, then set it back.
+2. Attach `server.log` from the log directory below, and `server.log.1` if
+   the problem started before the last rotation. When the indicator shows an
+   error, hovering it also shows the log's path.
+3. Attach any `unparsed-claude-response.json` or
+   `unparsed-codex-response.json` next to the log.
+
+The log's first lines give the server version, OS, and Zed version. The log
+never contains tokens, and the saved responses have emails and account ids
+redacted. The log does contain project names, any error text the Claude and
+Codex CLIs print, and file paths, which often include your user name. Read it
+before posting and replace anything you'd rather keep private.
+
 ## Where files live
 
 | OS | Shared state | Log |

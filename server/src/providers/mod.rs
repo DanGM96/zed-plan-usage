@@ -7,7 +7,8 @@
 //!    [`UsageProvider`]. Its `fetch` turns whatever the service reports into
 //!    [`Usage`] windows.
 //! 2. Add it to [`ALL`], in the order it should appear in the status bar.
-//! 3. Give it a settings struct in `settings.rs`, with at least `enabled`.
+//! 3. Give it a settings struct in `settings.rs` that flattens
+//!    `ProviderSettings`, and return that from `common`.
 //!
 //! The poller, shared cache, back-off, alerts, and status bar text work from
 //! the trait alone.
@@ -18,7 +19,7 @@ pub mod zed_chatgpt;
 
 use std::collections::HashMap;
 
-use crate::settings::Settings;
+use crate::settings::{MIN_INTERVAL_SECS, ProviderSettings, Settings};
 use crate::tools::Tool;
 use crate::usage::{Fetched, Usage};
 
@@ -33,7 +34,21 @@ pub trait UsageProvider: Sync {
     /// Short tag for the status bar, e.g. `C`.
     fn label(&self) -> &'static str;
 
-    fn enabled(&self, settings: &Settings) -> bool;
+    /// The settings every provider has, from this provider's own settings.
+    fn common<'a>(&self, settings: &'a Settings) -> &'a ProviderSettings;
+
+    fn enabled(&self, settings: &Settings) -> bool {
+        self.common(settings).enabled
+    }
+
+    /// Seconds between fetches: the provider's own setting, or the global one.
+    fn refresh_interval(&self, settings: &Settings) -> i64 {
+        let secs = self
+            .common(settings)
+            .refresh_interval_seconds
+            .unwrap_or(settings.refresh_interval_seconds);
+        secs.max(MIN_INTERVAL_SECS) as i64
+    }
 
     /// Finds the provider's CLI and credentials for this poll. Runs on every
     /// poll, so it should only look at the file system and settings.

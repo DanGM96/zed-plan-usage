@@ -29,10 +29,30 @@ pub struct Settings {
     pub codex: CodexSettings,
 }
 
+/// Settings every provider has, written next to its own:
+/// `"claude": { "enabled": true, "refresh_interval_seconds": 120, ... }`.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default)]
-pub struct ClaudeSettings {
+pub struct ProviderSettings {
     pub enabled: bool,
+    /// Overrides the global `refresh_interval_seconds` for this provider.
+    pub refresh_interval_seconds: Option<u64>,
+}
+
+impl Default for ProviderSettings {
+    fn default() -> Self {
+        ProviderSettings {
+            enabled: true,
+            refresh_interval_seconds: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Default)]
+#[serde(default)]
+pub struct ClaudeSettings {
+    #[serde(flatten)]
+    pub common: ProviderSettings,
     pub credentials_path: String,
     /// Claude Code command, used for its version and to renew the token.
     /// Empty: `CLAUDE_CODE_EXECUTABLE`, then `claude`.
@@ -42,7 +62,8 @@ pub struct ClaudeSettings {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct CodexSettings {
-    pub enabled: bool,
+    #[serde(flatten)]
+    pub common: ProviderSettings,
     /// Codex command. Empty: `CODEX_PATH`, then `codex`.
     pub binary: String,
     pub sessions_path: String,
@@ -66,20 +87,10 @@ impl Default for Settings {
     }
 }
 
-impl Default for ClaudeSettings {
-    fn default() -> Self {
-        ClaudeSettings {
-            enabled: true,
-            credentials_path: String::new(),
-            binary: String::new(),
-        }
-    }
-}
-
 impl Default for CodexSettings {
     fn default() -> Self {
         CodexSettings {
-            enabled: true,
+            common: ProviderSettings::default(),
             binary: String::new(),
             sessions_path: String::new(),
             // On macOS, reading Zed's Keychain item shows a prompt.
@@ -89,7 +100,7 @@ impl Default for CodexSettings {
 }
 
 /// Shortest refresh interval allowed, so a typo can't hammer the endpoints.
-const MIN_INTERVAL_SECS: u64 = 30;
+pub const MIN_INTERVAL_SECS: u64 = 30;
 
 impl Settings {
     /// One-line summary for the log.
@@ -104,7 +115,11 @@ impl Settings {
             self.log_level,
             crate::providers::ALL
                 .iter()
-                .map(|p| format!("{}={}", p.id(), if p.enabled(self) { "on" } else { "off" }))
+                .map(|p| match (p.enabled(self), p.common(self).refresh_interval_seconds) {
+                    (false, _) => format!("{}=off", p.id()),
+                    (true, None) => format!("{}=on", p.id()),
+                    (true, Some(_)) => format!("{}=on/{}s", p.id(), p.refresh_interval(self)),
+                })
                 .collect::<Vec<_>>()
                 .join(" "),
         )
@@ -143,9 +158,23 @@ mod tests {
             "codex": { "enabled": false }
         })));
         assert_eq!(s.display_mode, DisplayMode::Full);
-        assert!(!s.codex.enabled);
+        assert!(!s.codex.common.enabled);
         assert_eq!(s.codex.binary, "");
         assert_eq!(s.refresh_interval_seconds, 60);
+    }
+
+    #[test]
+    fn provider_intervals() {
+        use crate::providers::{UsageProvider, claude::Claude, codex::Codex};
+        let s = Settings::from_value(Some(&json!({
+            "refresh_interval_seconds": 90,
+            "claude": { "refresh_interval_seconds": 300 },
+            "codex": { "refresh_interval_seconds": 5, "binary": "/x/codex" }
+        })));
+        assert_eq!(Claude.refresh_interval(&s), 300);
+        assert_eq!(Codex.refresh_interval(&s), MIN_INTERVAL_SECS as i64);
+        assert_eq!(s.codex.binary, "/x/codex");
+        assert!(s.codex.common.enabled);
     }
 
     #[test]

@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use super::{FetchContext, Location, UsageProvider};
-use crate::settings::{ClaudeSettings, Settings};
+use crate::settings::{ClaudeSettings, ProviderSettings, Settings};
 use crate::tools::Tool;
 use crate::usage::{FetchError, Fetched, Usage, Window};
 
@@ -45,8 +45,8 @@ impl UsageProvider for Claude {
         "C"
     }
 
-    fn enabled(&self, settings: &Settings) -> bool {
-        settings.claude.enabled
+    fn common<'a>(&self, settings: &'a Settings) -> &'a ProviderSettings {
+        &settings.claude.common
     }
 
     fn locate(&self, settings: &Settings) -> Location {
@@ -489,9 +489,9 @@ mod tests {
         // A `claude` that exits cleanly without renewing anything.
         let fake = fake_cli(&dir, "claude", 0);
         let settings = ClaudeSettings {
-            enabled: true,
             credentials_path: creds.display().to_string(),
             binary: fake.display().to_string(),
+            ..ClaudeSettings::default()
         };
         let tool = crate::tools::claude(&settings);
         assert_eq!(tool.binary, fake.display().to_string());

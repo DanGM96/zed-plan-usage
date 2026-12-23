@@ -208,7 +208,6 @@ impl Poller {
     fn tick(&mut self) {
         let now = now_secs();
         let settings = self.settings.clone();
-        let interval = settings.refresh_interval_seconds as i64;
         // Where each provider's CLI and credentials are. Log it when it changes.
         let located: Vec<(&dyn UsageProvider, Location)> = providers::ALL
             .iter()
@@ -227,7 +226,7 @@ impl Poller {
             for (provider, location) in &located {
                 let source = &location.source;
                 let entry = state.providers.entry(provider.id().to_owned()).or_default();
-                if !entry.needs_fetch(source, interval, now) {
+                if !entry.needs_fetch(source, provider.refresh_interval(&settings), now) {
                     continue;
                 }
                 let helper_allowed = entry.source != *source

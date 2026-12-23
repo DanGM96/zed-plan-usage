@@ -25,7 +25,7 @@ use std::time::{Duration, Instant, SystemTime};
 use serde_json::{Value, json};
 
 use super::{FetchContext, Location, UsageProvider};
-use crate::settings::{CodexSettings, Settings};
+use crate::settings::{CodexSettings, ProviderSettings, Settings};
 use crate::tools::Tool;
 use crate::usage::{FetchError, Fetched, Usage, Window, duration_label, now_secs};
 
@@ -51,8 +51,8 @@ impl UsageProvider for Codex {
         "X"
     }
 
-    fn enabled(&self, settings: &Settings) -> bool {
-        settings.codex.enabled
+    fn common<'a>(&self, settings: &'a Settings) -> &'a ProviderSettings {
+        &settings.codex.common
     }
 
     fn locate(&self, settings: &Settings) -> Location {

@@ -56,8 +56,8 @@ fn format_window(window: &Window, settings: &Settings, now: i64, with_reset: boo
     text
 }
 
-fn is_stale(entry: &Entry, settings: &Settings, now: i64) -> bool {
-    let max_age = 3 * settings.refresh_interval_seconds as i64;
+fn is_stale(entry: &Entry, interval_secs: i64, now: i64) -> bool {
+    let max_age = 3 * interval_secs;
     entry.error.is_some()
         || entry.fetched_at.is_none_or(|at| now - at > max_age)
         || entry.usage.as_ref().is_some_and(|u| u.source_note.is_some())
@@ -102,7 +102,7 @@ fn provider_segment(provider: &dyn UsageProvider, entry: Option<&Entry>, setting
             .join(" ")
     };
 
-    let stale = is_stale(entry, settings, now);
+    let stale = is_stale(entry, provider.refresh_interval(settings), now);
     if full {
         let mut text = format!("{} ", provider.name());
         if let Some(plan) = &usage.plan {

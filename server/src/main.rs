@@ -11,6 +11,7 @@ mod format;
 mod http;
 mod logging;
 mod settings;
+mod tools;
 mod usage;
 
 use std::path::PathBuf;
@@ -157,8 +158,10 @@ struct Poller {
     sender: Sender<Message>,
     settings: Settings,
     cache: Cache,
-    claude_version: Option<String>,
-    codex_version: Option<String>,
+    /// `--version` output per binary, looked up once.
+    versions: std::collections::HashMap<String, String>,
+    /// Last logged description of each CLI's location, to log changes.
+    tool_descriptions: std::collections::HashMap<Provider, String>,
     progress_ready: bool,
     progress_begun: bool,
     last_message: String,
@@ -170,8 +173,8 @@ impl Poller {
             sender,
             settings,
             cache: Cache::new(Cache::default_dir()),
-            claude_version: None,
-            codex_version: None,
+            versions: Default::default(),
+            tool_descriptions: Default::default(),
             progress_ready: false,
             progress_begun: false,
             last_message: String::new(),
@@ -215,8 +218,16 @@ impl Poller {
         let now = now_secs();
         let settings = self.settings.clone();
         let interval = settings.refresh_interval_seconds as i64;
-        let claude_version = &mut self.claude_version;
-        let codex_version = &mut self.codex_version;
+        // Where each CLI and its credentials live. Log it when it changes.
+        let claude_tool = tools::claude(&settings.claude);
+        let codex_tool = tools::codex(&settings.codex);
+        for (provider, tool) in [(Provider::Claude, &claude_tool), (Provider::Codex, &codex_tool)] {
+            if settings.enabled(provider) && self.tool_descriptions.get(&provider) != Some(&tool.description) {
+                logging::info(&format!("{}: {}", provider.name(), tool.description));
+                self.tool_descriptions.insert(provider, tool.description.clone());
+            }
+        }
+        let versions = &mut self.versions;
 
         let result = self.cache.with_lock(|state| {
             for provider in Provider::ALL {
@@ -224,11 +235,15 @@ impl Poller {
                     continue;
                 }
                 let source = match provider {
-                    Provider::Claude => claude::credentials_path(&settings.claude).display().to_string(),
+                    Provider::Claude => format!(
+                        "{}|{}",
+                        claude_tool.binary,
+                        claude::credentials_path(&settings.claude, &claude_tool).display()
+                    ),
                     Provider::Codex => format!(
                         "{}|{}",
-                        settings.codex.binary,
-                        codex::sessions_dir(&settings.codex).display()
+                        codex_tool.binary,
+                        codex::sessions_dir(&settings.codex, &codex_tool).display()
                     ),
                 };
                 let entry = state.providers.entry(provider).or_default();
@@ -242,14 +257,16 @@ impl Poller {
                 let fetch_started = Instant::now();
                 let fetched = match provider {
                     Provider::Claude => {
-                        let version = claude_version
-                            .get_or_insert_with(|| claude::cli_version(&settings.claude.binary));
-                        claude::fetch(&settings.claude, version, helper_allowed)
+                        let version = versions
+                            .entry(claude_tool.binary.clone())
+                            .or_insert_with(|| claude::cli_version(&claude_tool.binary));
+                        claude::fetch(&settings.claude, &claude_tool, version, helper_allowed)
                     }
                     Provider::Codex => {
-                        let version =
-                            codex_version.get_or_insert_with(|| codex::cli_version(&settings.codex.binary));
-                        codex::fetch(&settings.codex, version, entry.usage.as_ref(), helper_allowed)
+                        let version = versions
+                            .entry(codex_tool.binary.clone())
+                            .or_insert_with(|| codex::cli_version(&codex_tool.binary));
+                        codex::fetch(&settings.codex, &codex_tool, version, entry.usage.as_ref(), helper_allowed)
                     }
                 };
                 let via = match (fetched.started_helper, provider) {

@@ -17,7 +17,7 @@
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Stdio};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
@@ -25,6 +25,7 @@ use std::time::{Duration, Instant, SystemTime};
 use serde_json::{Value, json};
 
 use crate::settings::CodexSettings;
+use crate::tools::Tool;
 use crate::usage::{FetchError, Fetched, Usage, Window, duration_label, now_secs};
 
 const APP_SERVER_TIMEOUT: Duration = Duration::from_secs(15);
@@ -33,17 +34,13 @@ const DEFAULT_CHATGPT_BASE_URL: &str = "https://chatgpt.com/backend-api";
 /// Used when `codex --version` fails.
 const FALLBACK_CLI_VERSION: &str = "0.179.0";
 
-fn codex_home() -> PathBuf {
-    std::env::var_os("CODEX_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| crate::home_dir().join(".codex"))
-}
-
-pub fn sessions_dir(settings: &CodexSettings) -> PathBuf {
+/// Session logs: the `sessions_path` setting, or `sessions` in Codex's home
+/// (`CODEX_HOME`).
+pub fn sessions_dir(settings: &CodexSettings, tool: &Tool) -> PathBuf {
     if !settings.sessions_path.is_empty() {
         return crate::expand_home(&settings.sessions_path);
     }
-    codex_home().join("sessions")
+    tool.dir.join("sessions")
 }
 
 /// Version string for the User-Agent, from `codex --version`.
@@ -56,6 +53,7 @@ pub fn cli_version(binary: &str) -> String {
 /// ran recently.
 pub fn fetch(
     settings: &CodexSettings,
+    tool: &Tool,
     cli_version: &str,
     current: Option<&Usage>,
     app_server_allowed: bool,
@@ -64,11 +62,11 @@ pub fn fetch(
 
     // A custom sessions path means "read these logs", not the live account.
     if !settings.sessions_path.is_empty() {
-        return done(from_logs(&sessions_dir(settings), true));
+        return done(from_logs(&sessions_dir(settings, tool), true));
     }
 
-    let home = codex_home();
-    let direct_err = match from_usage_endpoint(&home, cli_version) {
+    let home = &tool.dir;
+    let direct_err = match from_usage_endpoint(home, cli_version) {
         Ok(usage) => return done(Ok(usage)),
         Err(DirectError::Fetch(err @ (FetchError::Absent | FetchError::RateLimited { .. }))) => {
             return done(Err(err));
@@ -79,27 +77,27 @@ pub fn fetch(
     if let DirectError::Auth { message, renew } = direct_err {
         if !app_server_allowed {
             crate::logging::debug(&format!("Codex: {message}; app-server ran recently, trying the session logs"));
-            return done(fall_back_to_logs(settings, current, message));
+            return done(fall_back_to_logs(settings, tool, current, message));
         }
         crate::logging::info(&format!(
             "Codex: {message}; starting codex app-server{}",
             if renew { " to renew the token" } else { "" }
         ));
         let started = Instant::now();
-        let app_server = from_app_server(&settings.binary, renew);
+        let app_server = from_app_server(tool, renew);
         crate::logging::debug(&format!("Codex: app-server finished in {} ms", started.elapsed().as_millis()));
         let result = match app_server {
             Ok(usage) => Ok(usage),
             Err(AppServerFetchError::Absent) => Err(FetchError::Absent),
             Err(AppServerFetchError::NotInstalled) => {
                 // No CLI to renew the token with: the logs are all that's left.
-                match from_logs(&sessions_dir(settings), false) {
+                match from_logs(&sessions_dir(settings, tool), false) {
                     Ok(usage) => Ok(usage),
                     Err(FetchError::Absent) => Err(FetchError::Absent),
                     Err(_) => Err(FetchError::Failed(message)),
                 }
             }
-            Err(AppServerFetchError::Failed(msg)) => fall_back_to_logs(settings, current, msg),
+            Err(AppServerFetchError::Failed(msg)) => fall_back_to_logs(settings, tool, current, msg),
         };
         return Fetched { result, started_helper: true };
     }
@@ -109,13 +107,18 @@ pub fn fetch(
         FetchError::Failed(message) => message,
         _ => "usage request failed".into(),
     };
-    done(fall_back_to_logs(settings, current, message))
+    done(fall_back_to_logs(settings, tool, current, message))
 }
 
 /// Uses the newest log record if it's newer than `current`. Otherwise returns
 /// `error`, so the cache keeps the current reading and marks it stale.
-fn fall_back_to_logs(settings: &CodexSettings, current: Option<&Usage>, error: String) -> Result<Usage, FetchError> {
-    match from_logs(&sessions_dir(settings), false) {
+fn fall_back_to_logs(
+    settings: &CodexSettings,
+    tool: &Tool,
+    current: Option<&Usage>,
+    error: String,
+) -> Result<Usage, FetchError> {
+    match from_logs(&sessions_dir(settings, tool), false) {
         Ok(logged) if current.is_none_or(|c| logged.recorded_at > c.recorded_at) => {
             crate::logging::debug(&format!("Codex: {error}; using a newer session log record"));
             Ok(logged)
@@ -307,8 +310,9 @@ pub fn parse_usage_endpoint(json: &Value, now: i64) -> Result<Usage, FetchError>
     })
 }
 
-fn from_app_server(binary: &str, renew_token: bool) -> Result<Usage, AppServerFetchError> {
-    let mut child = match Command::new(binary)
+fn from_app_server(tool: &Tool, renew_token: bool) -> Result<Usage, AppServerFetchError> {
+    let mut child = match tool
+        .command()
         .arg("app-server")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -754,11 +758,12 @@ mod tests {
         };
 
         // The log record is newer than the last reading: use it, marked as a log reading.
-        let logged = fall_back_to_logs(&settings, Some(&reading(30.0, now_secs() - 600)), "boom".into()).unwrap();
+        let tool = crate::tools::codex(&settings);
+        let logged = fall_back_to_logs(&settings, &tool, Some(&reading(30.0, now_secs() - 600)), "boom".into()).unwrap();
         assert_eq!((logged.windows[0].used_percent, logged.source_note.as_deref()), (31.0, Some("log")));
 
         // The last reading is newer: report the error so the cache keeps it.
-        let kept = fall_back_to_logs(&settings, Some(&reading(30.0, now_secs())), "boom".into());
+        let kept = fall_back_to_logs(&settings, &tool, Some(&reading(30.0, now_secs())), "boom".into());
         assert!(matches!(kept, Err(FetchError::Failed(msg)) if msg == "boom"));
         std::fs::remove_dir_all(dir).unwrap();
     }

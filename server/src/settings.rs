@@ -35,6 +35,7 @@ pub struct ClaudeSettings {
     pub enabled: bool,
     pub credentials_path: String,
     /// Claude Code command, used for its version and to renew the token.
+    /// Empty: `CLAUDE_CODE_EXECUTABLE`, then `claude`.
     pub binary: String,
 }
 
@@ -42,6 +43,7 @@ pub struct ClaudeSettings {
 #[serde(default)]
 pub struct CodexSettings {
     pub enabled: bool,
+    /// Codex command. Empty: `CODEX_PATH`, then `codex`.
     pub binary: String,
     pub sessions_path: String,
 }
@@ -66,7 +68,7 @@ impl Default for ClaudeSettings {
         ClaudeSettings {
             enabled: true,
             credentials_path: String::new(),
-            binary: "claude".into(),
+            binary: String::new(),
         }
     }
 }
@@ -75,7 +77,7 @@ impl Default for CodexSettings {
     fn default() -> Self {
         CodexSettings {
             enabled: true,
-            binary: "codex".into(),
+            binary: String::new(),
             sessions_path: String::new(),
         }
     }
@@ -141,7 +143,7 @@ mod tests {
         })));
         assert_eq!(s.display_mode, DisplayMode::Full);
         assert!(!s.codex.enabled);
-        assert_eq!(s.codex.binary, "codex");
+        assert_eq!(s.codex.binary, "");
         assert_eq!(s.refresh_interval_seconds, 60);
     }
 

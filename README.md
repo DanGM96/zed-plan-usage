@@ -44,6 +44,32 @@ The server reads usage from these sources:
   falls back to the newest `rate_limits` record that Codex writes to
   `~/.codex/sessions` after each turn.
 
+### Which CLIs and credentials
+
+The server reads the same credentials and runs the same CLIs as Zed's agents,
+using the variables those tools read:
+
+| Variable | Read by | Used here for |
+| --- | --- | --- |
+| `CLAUDE_CONFIG_DIR` | Claude Code | Claude's config directory, holding `.credentials.json` (default `~/.claude`) |
+| `CLAUDE_CODE_EXECUTABLE` | Zed's `claude-acp` agent | The `claude` command used to renew the token (default `claude`) |
+| `CODEX_HOME` | Codex | Codex's home, holding `auth.json` and `sessions/` (default `~/.codex`) |
+| `CODEX_PATH` | Zed's `codex-acp` agent | The `codex` command used to start `codex app-server` (default `codex`) |
+
+Each value comes from the first of these that sets it:
+
+1. this server's settings (`claude.binary`, `claude.credentials_path`,
+   `codex.binary`, `codex.sessions_path`)
+2. the `env` of the agent in Zed's settings, under `agent_servers.claude-acp`
+   (or `claude`) and `agent_servers.codex-acp` (or `codex`)
+3. the environment of the project's shell
+4. the default
+
+When a config directory isn't the default, the renewal commands get it too,
+so each CLI renews the token where the server reads it. The log records where
+each value came from, e.g. `Codex: binary /usr/bin/codex (CODEX_PATH in
+agent_servers.codex-acp), dir /home/me/.codex (default)`.
+
 Zed starts one server per open project. The servers share state in
 `~/.cache/zed-plan-usage/`, so each provider is fetched once per refresh
 interval no matter how many windows are open.
@@ -81,8 +107,8 @@ shown are the defaults. Changes apply without restarting Zed.
       "error_threshold": 95,
       "alerts": true,
       "log_level": "info",
-      "claude": { "enabled": true, "credentials_path": "", "binary": "claude" },
-      "codex": { "enabled": true, "binary": "codex", "sessions_path": "" }
+      "claude": { "enabled": true, "credentials_path": "", "binary": "" },
+      "codex": { "enabled": true, "binary": "", "sessions_path": "" }
     }
   }
 }
@@ -95,9 +121,9 @@ shown are the defaults. Changes apply without restarting Zed.
 | `warning_threshold`, `error_threshold` | Percentages at which a window gets a `!` or `!!` marker and, if `alerts` is on, a Zed notification. Each alert fires once per window per reset period. |
 | `alerts` | Show a notification when a window crosses a threshold. |
 | `log_level` | `off`, `error`, `warn`, `info`, or `debug`. See [Troubleshooting](#troubleshooting). |
-| `claude.credentials_path` | Read the Claude token from another file. |
-| `claude.binary` | Claude Code command, used for its version and to renew the token. |
-| `codex.binary` | Codex command, used for its version and to start `codex app-server` when the token needs renewing. |
+| `claude.credentials_path` | Read the Claude token from another file. By default it's `.credentials.json` in Claude's config directory. |
+| `claude.binary` | Claude Code command, used for its version and to renew the token. Empty means automatic, see [Which CLIs and credentials](#which-clis-and-credentials). |
+| `codex.binary` | Codex command, used for its version and to start `codex app-server` when the token needs renewing. Empty means automatic. |
 | `codex.sessions_path` | Read Codex usage only from the logs in this directory, skipping the live account. |
 
 ## Reading the indicator

@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use crate::settings::ClaudeSettings;
+use crate::tools::Tool;
 use crate::usage::{FetchError, Fetched, Usage, Window};
 
 const USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage";
@@ -27,9 +28,11 @@ const FALLBACK_CLI_VERSION: &str = "2.1.352";
 const TOKEN_EXPIRED: &str = "token expired, run claude to renew it";
 const RENEW_TIMEOUT: Duration = Duration::from_secs(60);
 
-pub fn credentials_path(settings: &ClaudeSettings) -> PathBuf {
+/// The credentials file: the `credentials_path` setting, or
+/// `.credentials.json` in Claude's config directory (`CLAUDE_CONFIG_DIR`).
+pub fn credentials_path(settings: &ClaudeSettings, tool: &Tool) -> PathBuf {
     if settings.credentials_path.is_empty() {
-        crate::home_dir().join(".claude").join(".credentials.json")
+        tool.dir.join(".credentials.json")
     } else {
         crate::expand_home(&settings.credentials_path)
     }
@@ -130,8 +133,8 @@ fn request_usage(creds: &Credentials, cli_version: &str) -> Result<Usage, Reques
 /// Fetches Claude usage. `renew_allowed` is false while a renewal ran
 /// recently, so a sign-in that can't be renewed doesn't run `claude` every
 /// refresh.
-pub fn fetch(settings: &ClaudeSettings, cli_version: &str, renew_allowed: bool) -> Fetched {
-    let path = credentials_path(settings);
+pub fn fetch(settings: &ClaudeSettings, tool: &Tool, cli_version: &str, renew_allowed: bool) -> Fetched {
+    let path = credentials_path(settings, tool);
     let custom_path = !settings.credentials_path.is_empty();
     let done = |result| Fetched { result, started_helper: false };
 
@@ -151,7 +154,7 @@ pub fn fetch(settings: &ClaudeSettings, cli_version: &str, renew_allowed: bool) 
     if !renew_allowed {
         return done(Err(FetchError::Failed(TOKEN_EXPIRED.into())));
     }
-    let result = match renew(&settings.binary) {
+    let result = match renew(tool) {
         Err(err) => {
             crate::logging::warn(&format!("Claude token renewal failed: {err}"));
             Err(FetchError::Failed(TOKEN_EXPIRED.into()))
@@ -177,9 +180,9 @@ pub fn fetch(settings: &ClaudeSettings, cli_version: &str, renew_allowed: bool) 
 
 /// Runs `claude -p "/usage"` so Claude Code renews its token. The flags keep
 /// the run small: no MCP servers and no saved session.
-fn renew(binary: &str) -> Result<(), String> {
+fn renew(tool: &Tool) -> Result<(), String> {
     run_with_timeout(
-        Command::new(binary)
+        tool.command()
             .args(["-p", "/usage", "--no-session-persistence", "--strict-mcp-config"])
             .current_dir({
                 let dir = crate::cache::Cache::default_dir();
@@ -424,14 +427,16 @@ mod tests {
             credentials_path: creds.display().to_string(),
             binary: fake.display().to_string(),
         };
+        let tool = crate::tools::claude(&settings);
+        assert_eq!(tool.binary, fake.display().to_string());
 
         // Renewal not allowed: report the expired token without running claude.
-        let fetched = fetch(&settings, "0", false);
+        let fetched = fetch(&settings, &tool, "0", false);
         assert!(!fetched.started_helper);
         assert!(matches!(fetched.result, Err(FetchError::Failed(m)) if m == TOKEN_EXPIRED));
 
         // Renewal allowed but the token didn't change: still expired, no request made.
-        let fetched = fetch(&settings, "0", true);
+        let fetched = fetch(&settings, &tool, "0", true);
         assert!(fetched.started_helper);
         assert!(matches!(fetched.result, Err(FetchError::Failed(m)) if m == TOKEN_EXPIRED));
         std::fs::remove_dir_all(dir).unwrap();

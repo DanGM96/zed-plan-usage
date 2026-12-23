@@ -5,18 +5,16 @@
 //! its message with the current usage.
 
 mod cache;
-mod claude;
-mod codex;
 mod format;
 mod http;
 mod keyring;
 mod logging;
 mod paths;
 mod process;
+mod providers;
 mod settings;
 mod tools;
 mod usage;
-mod zed_chatgpt;
 
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
@@ -27,6 +25,7 @@ use lsp_server::{Connection, ErrorCode, Message, Notification, Request, RequestI
 use serde_json::{Value, json};
 
 use cache::Cache;
+use providers::{claude, codex};
 use settings::Settings;
 use usage::{Provider, now_secs};
 

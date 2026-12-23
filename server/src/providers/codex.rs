@@ -317,13 +317,13 @@ fn from_usage_endpoint(home: &Path, cli_version: &str) -> Result<Usage, DirectEr
 /// Uses the token from Zed's own ChatGPT sign-in, for people who sign in
 /// through Zed instead of the Codex CLI. Returns the reason it couldn't.
 fn from_zed_sign_in(home: &Path, cli_version: &str) -> Result<Usage, ZedSignIn> {
-    let token = match crate::zed_chatgpt::read_token() {
+    let token = match super::zed_chatgpt::read_token() {
         Ok(token) => token,
-        Err(crate::zed_chatgpt::ReadError::NotSignedIn) => return Err(ZedSignIn::NotSignedIn),
-        Err(crate::zed_chatgpt::ReadError::Locked) => {
+        Err(super::zed_chatgpt::ReadError::NotSignedIn) => return Err(ZedSignIn::NotSignedIn),
+        Err(super::zed_chatgpt::ReadError::Locked) => {
             return Err(ZedSignIn::Unusable("Zed's ChatGPT sign-in is in a locked keyring".into()));
         }
-        Err(crate::zed_chatgpt::ReadError::Failed(msg)) => return Err(ZedSignIn::Unusable(msg)),
+        Err(super::zed_chatgpt::ReadError::Failed(msg)) => return Err(ZedSignIn::Unusable(msg)),
     };
     if token.expired(jiff::Timestamp::now().as_millisecond()) {
         return Err(ZedSignIn::Unusable(

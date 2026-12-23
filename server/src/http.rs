@@ -34,7 +34,7 @@ pub fn rate_limited<B>(response: &ureq::http::Response<B>) -> FetchError {
 /// digit, e.g. `2.1.352` from `2.1.352 (Claude Code)` or `0.179.0` from
 /// `codex-cli 0.179.0`.
 pub fn cli_version(command: &str) -> Option<String> {
-    let output = std::process::Command::new(command).arg("--version").output().ok()?;
+    let output = crate::process::command(command).arg("--version").output().ok()?;
     if !output.status.success() {
         return None;
     }

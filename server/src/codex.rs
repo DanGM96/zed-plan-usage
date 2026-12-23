@@ -405,6 +405,9 @@ fn from_app_server(tool: &Tool, renew_token: bool) -> Result<Usage, AppServerFet
         }
         Err(err) => return Err(AppServerFetchError::Failed(format!("can't start codex: {err}"))),
     };
+    // `talk_to_app_server` drops stdin, so the app-server sees EOF and exits
+    // even when `kill` only reaches a wrapper, like the `cmd.exe` running an
+    // npm `codex.cmd` shim on Windows.
     let result = talk_to_app_server(&mut child, renew_token);
     let _ = child.kill();
     let _ = child.wait();

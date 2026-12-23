@@ -44,7 +44,7 @@ pub struct Tool {
 
 impl Tool {
     pub fn command(&self) -> std::process::Command {
-        let mut command = std::process::Command::new(&self.binary);
+        let mut command = crate::process::command(&self.binary);
         if let Some((var, value)) = &self.dir_env {
             command.env(var, value);
         }

@@ -1,6 +1,23 @@
 //! Finding and starting the CLIs.
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// A command for `program`. On Windows it starts without a console window:
+/// the server has no console, so each CLI it starts would otherwise open
+/// one. Rust runs `.cmd` and `.bat` files through `cmd.exe` on its own.
+pub fn command(program: impl AsRef<OsStr>) -> Command {
+    #[allow(unused_mut)]
+    let mut command = Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
+}
 
 /// Finds `name` on `PATH`, as a shell would. A name with a directory in it is
 /// checked as given. On Windows, names without an extension are tried with

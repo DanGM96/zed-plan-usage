@@ -80,6 +80,7 @@ shown are the defaults. Changes apply without restarting Zed.
       "warning_threshold": 80,
       "error_threshold": 95,
       "alerts": true,
+      "log_level": "info",
       "claude": { "enabled": true, "credentials_path": "", "binary": "claude" },
       "codex": { "enabled": true, "binary": "codex", "sessions_path": "" }
     }
@@ -93,6 +94,7 @@ shown are the defaults. Changes apply without restarting Zed.
 | `display_mode` | `compact` shows the shortest window per provider. `standard` shows every main window. `full` adds the plan, reset countdowns, and per-model weekly limits. |
 | `warning_threshold`, `error_threshold` | Percentages at which a window gets a `!` or `!!` marker and, if `alerts` is on, a Zed notification. Each alert fires once per window per reset period. |
 | `alerts` | Show a notification when a window crosses a threshold. |
+| `log_level` | `off`, `error`, `warn`, `info`, or `debug`. See [Troubleshooting](#troubleshooting). |
 | `claude.credentials_path` | Read the Claude token from another file. |
 | `claude.binary` | Claude Code command, used for its version and to renew the token. |
 | `codex.binary` | Codex command, used for its version and to start `codex app-server` when the token needs renewing. |
@@ -108,8 +110,35 @@ shown are the defaults. Changes apply without restarting Zed.
   `full` mode, or hover the indicator, to see the error.
 - Zed truncates the status text after 50 bytes and shows the whole text on
   hover. `compact` and `standard` usually fit. `full` mode relies on the hover.
-- The server logs every fetch. Open them with `dev: open language server logs`
-  and choose `plan-usage`.
+
+## Troubleshooting
+
+Every server process writes to `~/.local/state/zed-plan-usage/server.log` (or
+`$XDG_STATE_HOME/zed-plan-usage/`). The same lines appear in Zed under
+`dev: open language server logs` → `plan-usage`, but only the file survives a
+restart. Each line shows the time, the process id, and the level. Once the file
+passes 1 MB, it moves to `server.log.1`, replacing the previous one.
+
+At the default `info` level, the log records what changes:
+
+- startup, with the Zed version, the project, and the settings
+- settings changes and shutdown
+- a provider changing state, e.g. `Claude: ok -> error: token expired, run
+  claude to renew it: ... in 310 ms`, and recovering
+- token renewals: `claude /usage` runs, `codex app-server` starts, and their
+  results
+- panics, with a backtrace. Polling continues at the next tick.
+
+Set `"log_level": "debug"` to also log every fetch and HTTP request with its
+status and timing, and every fallback decision for Codex. Use it while
+chasing a problem, then switch back, since it adds a few lines a minute.
+
+If a usage endpoint changes its format and the server can't parse it, it saves
+the response to `unparsed-claude-response.json` or
+`unparsed-codex-response.json` next to the log, with emails, account ids, and
+tokens redacted. That file shows what the parser needs to handle.
+
+The log never contains tokens.
 
 ## Limitations
 

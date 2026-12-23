@@ -78,9 +78,17 @@ pub fn fetch(
 
     if let DirectError::Auth { message, renew } = direct_err {
         if !app_server_allowed {
+            crate::logging::debug(&format!("Codex: {message}; app-server ran recently, trying the session logs"));
             return done(fall_back_to_logs(settings, current, message));
         }
-        let result = match from_app_server(&settings.binary, renew) {
+        crate::logging::info(&format!(
+            "Codex: {message}; starting codex app-server{}",
+            if renew { " to renew the token" } else { "" }
+        ));
+        let started = Instant::now();
+        let app_server = from_app_server(&settings.binary, renew);
+        crate::logging::debug(&format!("Codex: app-server finished in {} ms", started.elapsed().as_millis()));
+        let result = match app_server {
             Ok(usage) => Ok(usage),
             Err(AppServerFetchError::Absent) => Err(FetchError::Absent),
             Err(AppServerFetchError::NotInstalled) => {
@@ -108,8 +116,18 @@ pub fn fetch(
 /// `error`, so the cache keeps the current reading and marks it stale.
 fn fall_back_to_logs(settings: &CodexSettings, current: Option<&Usage>, error: String) -> Result<Usage, FetchError> {
     match from_logs(&sessions_dir(settings), false) {
-        Ok(logged) if current.is_none_or(|c| logged.recorded_at > c.recorded_at) => Ok(logged),
-        _ => Err(FetchError::Failed(error)),
+        Ok(logged) if current.is_none_or(|c| logged.recorded_at > c.recorded_at) => {
+            crate::logging::debug(&format!("Codex: {error}; using a newer session log record"));
+            Ok(logged)
+        }
+        Ok(_) => {
+            crate::logging::debug(&format!("Codex: {error}; no session log record newer than the last reading"));
+            Err(FetchError::Failed(error))
+        }
+        Err(err) => {
+            crate::logging::debug(&format!("Codex: {error}; session logs unusable: {err:?}"));
+            Err(FetchError::Failed(error))
+        }
     }
 }
 
@@ -201,11 +219,17 @@ fn from_usage_endpoint(home: &Path, cli_version: &str) -> Result<Usage, DirectEr
     if let Some(account_id) = &auth.account_id {
         request = request.header("chatgpt-account-id", account_id);
     }
+    let started = Instant::now();
     let mut response = request
         .call()
         .map_err(|err| DirectError::Fetch(FetchError::Failed(format!("network error: {err}"))))?;
+    let status = response.status().as_u16();
+    crate::logging::debug(&format!(
+        "Codex: GET {url} -> HTTP {status} in {} ms",
+        started.elapsed().as_millis()
+    ));
 
-    match response.status().as_u16() {
+    match status {
         200..=299 => {}
         401 | 403 => {
             return Err(DirectError::Auth {
@@ -224,9 +248,16 @@ fn from_usage_endpoint(home: &Path, cli_version: &str) -> Result<Usage, DirectEr
         .body_mut()
         .read_to_string()
         .map_err(|err| DirectError::Fetch(FetchError::Failed(format!("can't read response: {err}"))))?;
-    let json: Value = serde_json::from_str(&body)
-        .map_err(|err| DirectError::Fetch(FetchError::Failed(format!("invalid usage response: {err}"))))?;
-    parse_usage_endpoint(&json, now_secs()).map_err(DirectError::Fetch)
+    let json: Value = serde_json::from_str(&body).map_err(|err| {
+        crate::logging::save_unparsed_response("Codex", &body, &err.to_string());
+        DirectError::Fetch(FetchError::Failed(format!("invalid usage response: {err}")))
+    })?;
+    parse_usage_endpoint(&json, now_secs()).map_err(|err| {
+        if let FetchError::Failed(reason) = &err {
+            crate::logging::save_unparsed_response("Codex", &body, reason);
+        }
+        DirectError::Fetch(err)
+    })
 }
 
 fn endpoint_windows(rate_limit: &Value, bucket: &str, name_prefix: Option<&str>, primary: bool, now: i64) -> Vec<Window> {

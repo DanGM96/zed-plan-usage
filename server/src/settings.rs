@@ -23,6 +23,8 @@ pub struct Settings {
     pub warning_threshold: f64,
     pub error_threshold: f64,
     pub alerts: bool,
+    /// `off`, `error`, `warn`, `info` (default), or `debug`.
+    pub log_level: crate::logging::Level,
     pub claude: ClaudeSettings,
     pub codex: CodexSettings,
 }
@@ -52,6 +54,7 @@ impl Default for Settings {
             warning_threshold: 80.0,
             error_threshold: 95.0,
             alerts: true,
+            log_level: crate::logging::Level::default(),
             claude: ClaudeSettings::default(),
             codex: CodexSettings::default(),
         }
@@ -82,6 +85,21 @@ impl Default for CodexSettings {
 const MIN_INTERVAL_SECS: u64 = 30;
 
 impl Settings {
+    /// One-line summary for the log.
+    pub fn summary(&self) -> String {
+        format!(
+            "refresh={}s mode={:?} thresholds={}/{} alerts={} log={:?} claude={} codex={}",
+            self.refresh_interval_seconds,
+            self.display_mode,
+            self.warning_threshold,
+            self.error_threshold,
+            self.alerts,
+            self.log_level,
+            if self.claude.enabled { "on" } else { "off" },
+            if self.codex.enabled { "on" } else { "off" },
+        )
+    }
+
     /// Parses settings sent by Zed. Accepts the settings object itself or one
     /// wrapped in a `plan-usage` key. Invalid values fall back to defaults.
     pub fn from_value(value: Option<&Value>) -> Settings {
@@ -90,7 +108,7 @@ impl Settings {
             _ => return Settings::default(),
         };
         let mut settings: Settings = serde_json::from_value(value.clone()).unwrap_or_else(|err| {
-            eprintln!("plan-usage: ignoring invalid settings: {err}");
+            crate::logging::warn(&format!("ignoring invalid settings, using defaults: {err}"));
             Settings::default()
         });
         settings.refresh_interval_seconds = settings.refresh_interval_seconds.max(MIN_INTERVAL_SECS);

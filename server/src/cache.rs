@@ -52,6 +52,23 @@ pub struct AlertRecord {
 }
 
 impl Entry {
+    /// Short state description for the log, e.g. `ok`, `ok (log)`,
+    /// `error: token expired`.
+    pub fn status(&self) -> String {
+        if self.absent {
+            return "not in use".into();
+        }
+        match (&self.error, &self.usage) {
+            (Some(err), _) if self.backoff_until.is_some() => format!("backing off: {err}"),
+            (Some(err), _) => format!("error: {err}"),
+            (None, Some(usage)) => match &usage.source_note {
+                Some(note) => format!("ok ({note})"),
+                None => "ok".into(),
+            },
+            (None, None) => "no data".into(),
+        }
+    }
+
     pub fn needs_fetch(&self, source: &str, interval_secs: i64, now: i64) -> bool {
         if self.source != source {
             return true;
@@ -183,6 +200,20 @@ mod tests {
         assert!(entry.needs_fetch("a", 60, 1360));
         entry.record("a", Ok(usage()), 1360);
         assert_eq!((entry.error.clone(), entry.backoff_until), (None, None));
+    }
+
+    #[test]
+    fn status_describes_state_changes() {
+        let mut entry = Entry::default();
+        assert_eq!(entry.status(), "no data");
+        entry.record("a", Ok(usage()), 1000);
+        assert_eq!(entry.status(), "ok");
+        entry.record("a", Err(FetchError::Failed("token expired".into())), 1060);
+        assert_eq!(entry.status(), "error: token expired");
+        entry.record("a", Err(FetchError::RateLimited { retry_after_secs: 60 }), 1120);
+        assert_eq!(entry.status(), "backing off: rate limited (HTTP 429)");
+        entry.record("a", Err(FetchError::Absent), 1180);
+        assert_eq!(entry.status(), "not in use");
     }
 
     #[test]

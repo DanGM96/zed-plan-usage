@@ -89,6 +89,7 @@ enum RequestError {
 
 fn request_usage(creds: &Credentials, cli_version: &str) -> Result<Usage, RequestError> {
     let other = |msg: String| RequestError::Other(FetchError::Failed(msg));
+    let started = Instant::now();
     let mut response = crate::http::agent()
         .get(USAGE_URL)
         .header("Authorization", &format!("Bearer {}", creds.access_token))
@@ -97,8 +98,13 @@ fn request_usage(creds: &Credentials, cli_version: &str) -> Result<Usage, Reques
         .header("Content-Type", "application/json")
         .call()
         .map_err(|err| other(format!("network error: {err}")))?;
+    let status = response.status().as_u16();
+    crate::logging::debug(&format!(
+        "Claude: GET {USAGE_URL} -> HTTP {status} in {} ms",
+        started.elapsed().as_millis()
+    ));
 
-    match response.status().as_u16() {
+    match status {
         200..=299 => {}
         401 | 403 => return Err(RequestError::Rejected),
         429 => return Err(RequestError::Other(crate::http::rate_limited(&response))),
@@ -109,9 +115,16 @@ fn request_usage(creds: &Credentials, cli_version: &str) -> Result<Usage, Reques
         .body_mut()
         .read_to_string()
         .map_err(|err| other(format!("can't read response: {err}")))?;
-    let json: Value =
-        serde_json::from_str(&body).map_err(|err| other(format!("invalid usage response: {err}")))?;
-    parse(&json, creds.subscription_type.clone()).map_err(RequestError::Other)
+    let json: Value = serde_json::from_str(&body).map_err(|err| {
+        crate::logging::save_unparsed_response("Claude", &body, &err.to_string());
+        other(format!("invalid usage response: {err}"))
+    })?;
+    parse(&json, creds.subscription_type.clone()).map_err(|err| {
+        if let FetchError::Failed(reason) = &err {
+            crate::logging::save_unparsed_response("Claude", &body, reason);
+        }
+        RequestError::Other(err)
+    })
 }
 
 /// Fetches Claude usage. `renew_allowed` is false while a renewal ran
@@ -140,12 +153,12 @@ pub fn fetch(settings: &ClaudeSettings, cli_version: &str, renew_allowed: bool) 
     }
     let result = match renew(&settings.binary) {
         Err(err) => {
-            crate::log(&format!("Claude token renewal failed: {err}"));
+            crate::logging::warn(&format!("Claude token renewal failed: {err}"));
             Err(FetchError::Failed(TOKEN_EXPIRED.into()))
         }
         Ok(()) => match read_credentials(&path, custom_path) {
             Ok(renewed) if renewed.access_token != creds.access_token && !renewed.expired() => {
-                crate::log("Claude token renewed through claude /usage");
+                crate::logging::info("Claude token renewed by running claude /usage");
                 match request_usage(&renewed, cli_version) {
                     Ok(usage) => Ok(usage),
                     Err(RequestError::Rejected) => Err(FetchError::Failed(TOKEN_EXPIRED.into())),
@@ -153,7 +166,7 @@ pub fn fetch(settings: &ClaudeSettings, cli_version: &str, renew_allowed: bool) 
                 }
             }
             Ok(_) => {
-                crate::log("claude /usage ran but the token didn't change");
+                crate::logging::warn("claude /usage ran but the Claude token didn't change; the sign-in may have ended (run claude auth login)");
                 Err(FetchError::Failed(TOKEN_EXPIRED.into()))
             }
             Err(err) => Err(err),

@@ -9,6 +9,7 @@ mod claude;
 mod codex;
 mod format;
 mod http;
+mod logging;
 mod settings;
 mod usage;
 
@@ -46,18 +47,19 @@ pub fn expand_home(path: &str) -> PathBuf {
     }
 }
 
-pub fn log(message: &str) {
-    eprintln!("plan-usage[{}]: {message}", std::process::id());
-}
-
 enum Event {
     Settings(Settings),
     ProgressReady,
 }
 
 fn main() {
+    logging::init(logging::default_dir(), logging::Level::Info);
+    std::panic::set_hook(Box::new(|info| {
+        let backtrace = std::backtrace::Backtrace::force_capture();
+        logging::error(&format!("panic: {info}\n{backtrace}"));
+    }));
     if let Err(err) = run() {
-        log(&format!("fatal: {err}"));
+        logging::error(&format!("fatal: {err}"));
         std::process::exit(1);
     }
 }
@@ -66,6 +68,18 @@ fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let (connection, _io_threads) = Connection::stdio();
     let (init_id, init_params) = connection.initialize_start()?;
     let settings = Settings::from_value(init_params.get("initializationOptions"));
+    logging::set_level(settings.log_level);
+    let client = &init_params["clientInfo"];
+    logging::info(&format!(
+        "started v{} for {} {} in {}; {}; cache {}, log {}",
+        env!("CARGO_PKG_VERSION"),
+        client["name"].as_str().unwrap_or("unknown client"),
+        client["version"].as_str().unwrap_or(""),
+        init_params["rootUri"].as_str().unwrap_or("no project"),
+        settings.summary(),
+        Cache::default_dir().display(),
+        logging::log_path().map_or("none".into(), |p| p.display().to_string()),
+    ));
     connection.initialize_finish(
         init_id,
         json!({
@@ -88,6 +102,7 @@ fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         match message {
             Message::Request(request) => {
                 if request.method == "shutdown" {
+                    logging::info("shutting down");
                     send_progress(&connection.sender, json!({ "kind": "end" }));
                 }
                 if connection.handle_shutdown(&request)? {
@@ -166,7 +181,11 @@ impl Poller {
     fn run(mut self, events: mpsc::Receiver<Event>) {
         let started = Instant::now();
         loop {
-            self.tick();
+            // A bug in one poll shouldn't freeze the status bar for good. The
+            // panic hook has already logged it.
+            if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.tick())).is_err() {
+                logging::error("poll failed with a panic; retrying at the next tick");
+            }
             let wait = if self.progress_ready {
                 TICK
             } else {
@@ -174,13 +193,16 @@ impl Poller {
             };
             match events.recv_timeout(wait) {
                 Ok(Event::Settings(settings)) => {
-                    log("settings updated");
+                    if settings != self.settings {
+                        logging::set_level(settings.log_level);
+                        logging::info(&format!("settings updated: {}", settings.summary()));
+                    }
                     self.settings = settings;
                 }
                 Ok(Event::ProgressReady) => self.progress_ready = true,
                 Err(RecvTimeoutError::Timeout) => {
                     if !self.progress_ready {
-                        log("no reply to workDoneProgress/create; starting progress anyway");
+                        logging::warn("no reply to workDoneProgress/create; starting progress anyway");
                         self.progress_ready = true;
                     }
                 }
@@ -217,6 +239,7 @@ impl Poller {
                     || entry
                         .helper_at
                         .is_none_or(|at| now - at >= usage::HELPER_MIN_INTERVAL_SECS);
+                let fetch_started = Instant::now();
                 let fetched = match provider {
                     Provider::Claude => {
                         let version = claude_version
@@ -234,11 +257,28 @@ impl Poller {
                     (true, Provider::Claude) => " after running claude /usage",
                     (true, Provider::Codex) => " via codex app-server",
                 };
-                match &fetched.result {
-                    Ok(_) => log(&format!("fetched {} usage{via}", provider.name())),
-                    Err(err) => log(&format!("{} fetch{via}: {err:?}", provider.name())),
-                }
+                let outcome = match &fetched.result {
+                    Ok(usage) => format!(
+                        "fetched{via}{} in {} ms",
+                        usage.source_note.as_ref().map_or(String::new(), |n| format!(" (from {n})")),
+                        fetch_started.elapsed().as_millis()
+                    ),
+                    Err(err) => format!("{err:?}{via} in {} ms", fetch_started.elapsed().as_millis()),
+                };
+                let before = entry.status();
                 entry.record(&source, fetched.result, now_secs());
+                let after = entry.status();
+                // Log every fetch at debug, but only changes at info, so the
+                // log stays readable over days.
+                if before != after || fetched.started_helper {
+                    let level = match &entry.error {
+                        Some(_) => logging::Level::Warn,
+                        None => logging::Level::Info,
+                    };
+                    logging::log(level, &format!("{}: {before} -> {after}: {outcome}", provider.name()));
+                } else {
+                    logging::debug(&format!("{}: {outcome}", provider.name()));
+                }
                 if fetched.started_helper {
                     entry.helper_at = Some(now);
                 }
@@ -250,7 +290,7 @@ impl Poller {
         let (message, alerts) = match result {
             Ok(result) => result,
             Err(err) => {
-                log(&format!("cache error: {err}"));
+                logging::error(&format!("cache error: {err}"));
                 (format!("cache error: {err}"), Vec::new())
             }
         };

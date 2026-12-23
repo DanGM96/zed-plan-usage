@@ -71,7 +71,10 @@ Each value comes from the first of these that sets it:
 2. the `env` of the agent in Zed's settings, under `agent_servers.claude-acp`
    (or `claude`) and `agent_servers.codex-acp` (or `codex`)
 3. the environment of the project's shell
-4. the default
+4. the default. For the commands, that's `claude` or `codex` on `PATH`, or
+   else the copy Zed installed with its agent: Zed's Claude Agent ships a
+   `claude` binary, and the npm package Zed's Codex agent runs includes
+   `codex`. People who only use Zed's agents still get token renewal.
 
 When a config directory isn't the default, the renewal commands get it too,
 so each CLI renews the token where the server reads it. The log records where
@@ -174,6 +177,21 @@ the response to `unparsed-claude-response.json` or
 tokens redacted. That file shows what the parser needs to handle.
 
 The log never contains tokens.
+
+## Setups without plan usage
+
+Some setups have no plan limits to show, or keep the token where the server
+can't use it:
+
+- Claude through an API key, Amazon Bedrock, or Google Vertex AI has no plan
+  limits. Claude shows as not in use.
+- A token from `claude setup-token`, passed in `CLAUDE_CODE_OAUTH_TOKEN`, only
+  lives in that variable, and it's made for running models rather than
+  reading account details. The server doesn't use it.
+- Codex signed in with an API key has no plan limits.
+- Remote projects (SSH, WSL, dev containers) run the language server on the
+  remote machine, so it reads that machine's credentials. Usage appears there
+  only if the CLIs are signed in on it too.
 
 ## Limitations
 

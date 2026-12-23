@@ -63,7 +63,7 @@ pub fn default_dir() -> PathBuf {
     std::env::var_os("XDG_STATE_HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
-        .unwrap_or_else(|| crate::home_dir().join(".local").join("state"))
+        .unwrap_or_else(|| crate::paths::home_dir().join(".local").join("state"))
         .join("zed-plan-usage")
 }
 

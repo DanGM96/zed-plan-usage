@@ -7,7 +7,9 @@
 //! 2. the `env` Zed gives the agent, under `agent_servers.<id>.env` in Zed's
 //!    settings (`claude-acp` or `claude`, `codex-acp` or `codex`),
 //! 3. this server's environment, which comes from the project's shell,
-//! 4. the CLI's default.
+//! 4. the CLI's default: the command on `PATH`, or else the copy Zed
+//!    installed with its agent (`claude-acp` bundles `claude`, and the
+//!    npm-based `codex-acp` bundles `codex`).
 //!
 //! The variables are the ones the CLIs and Zed's adapters read:
 //! `CLAUDE_CONFIG_DIR` (Claude Code's config directory, holding
@@ -16,12 +18,13 @@
 //! `CODEX_PATH` (the `codex` binary `codex-acp` runs).
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::SystemTime;
 
 use serde_json::Value;
 
+use crate::paths;
 use crate::settings::{ClaudeSettings, CodexSettings};
 
 const CLAUDE_AGENT_IDS: [&str; 2] = ["claude-acp", "claude"];
@@ -56,8 +59,9 @@ pub fn claude(settings: &ClaudeSettings) -> Tool {
         "claude.binary",
         "CLAUDE_CODE_EXECUTABLE",
         "claude",
+        bundled_claude,
         "CLAUDE_CONFIG_DIR",
-        crate::home_dir().join(".claude"),
+        paths::home_dir().join(".claude"),
         &agent_env,
     )
 }
@@ -69,8 +73,9 @@ pub fn codex(settings: &CodexSettings) -> Tool {
         "codex.binary",
         "CODEX_PATH",
         "codex",
+        bundled_codex,
         "CODEX_HOME",
-        crate::home_dir().join(".codex"),
+        paths::home_dir().join(".codex"),
         &agent_env,
     )
 }
@@ -86,11 +91,43 @@ fn lookup(var: &str, agent_env: &AgentEnv) -> Option<(String, String)> {
         .map(|value| (value, format!("${var}")))
 }
 
+/// The `claude` binary Zed's Claude Agent installed from its registry.
+fn bundled_claude() -> Option<PathBuf> {
+    let agent_dir = paths::zed_data_dir().join("external_agents").join("registry").join("claude-acp");
+    let version_dir = paths::newest_entry(&agent_dir, "v_")?;
+    ["claude", "claude.exe"].into_iter().map(|name| version_dir.join(name)).find(|p| p.is_file())
+}
+
+/// The `codex` binary that comes with the npm package Zed's Codex agent
+/// runs: `@openai/codex-<platform>/vendor/<target>/bin/codex`.
+fn bundled_codex() -> Option<PathBuf> {
+    let scope = paths::zed_data_dir()
+        .join("external_agents")
+        .join("registry")
+        .join("npx")
+        .join("codex-acp")
+        .join("node_modules")
+        .join("@openai");
+    let subdirs = |dir: &Path| -> Vec<PathBuf> {
+        std::fs::read_dir(dir)
+            .map(|entries| entries.filter_map(Result::ok).map(|e| e.path()).collect())
+            .unwrap_or_default()
+    };
+    subdirs(&scope)
+        .into_iter()
+        .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("codex-")))
+        .flat_map(|package| subdirs(&package.join("vendor")))
+        .flat_map(|target| ["codex", "codex.exe"].map(|name| target.join("bin").join(name)))
+        .find(|p| p.is_file())
+}
+
+#[allow(clippy::too_many_arguments)]
 fn resolve(
     binary_setting: &str,
     setting_name: &str,
     binary_var: &str,
     default_binary: &str,
+    bundled: fn() -> Option<PathBuf>,
     dir_var: &'static str,
     default_dir: PathBuf,
     agent_env: &AgentEnv,
@@ -102,16 +139,27 @@ fn resolve(
     } else {
         (default_binary.to_owned(), "default".to_owned())
     };
+    // A full path lets Windows start npm's `.cmd` shims, and the log shows
+    // exactly which binary runs.
+    let binary = paths::expand_home(&binary).display().to_string();
+    let (binary, binary_source) = match crate::process::which(&binary) {
+        Some(path) => (path.display().to_string(), binary_source),
+        None if binary_source == "default" => match bundled() {
+            Some(path) => (path.display().to_string(), "bundled with Zed's agent".to_owned()),
+            None => (binary, "default, not found".to_owned()),
+        },
+        None => (binary, format!("{binary_source}, not found")),
+    };
     let (dir, dir_env, dir_source) = match lookup(dir_var, agent_env) {
         Some((value, source)) => {
-            let dir = crate::expand_home(&value);
+            let dir = paths::expand_home(&value);
             (dir.clone(), Some((dir_var, dir)), source)
         }
         None => (default_dir, None, "default".to_owned()),
     };
     Tool {
-        binary: crate::expand_home(&binary).display().to_string(),
         description: format!("binary {binary} ({binary_source}), dir {} ({dir_source})", dir.display()),
+        binary,
         dir,
         dir_env,
     }
@@ -139,7 +187,7 @@ fn zed_settings_path() -> PathBuf {
     std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
-        .unwrap_or_else(|| crate::home_dir().join(".config"))
+        .unwrap_or_else(|| paths::home_dir().join(".config"))
         .join("zed")
         .join("settings.json")
 }
@@ -263,23 +311,49 @@ mod tests {
             .collect()
     }
 
+    fn none() -> Option<PathBuf> {
+        None
+    }
+
+    fn bundled() -> Option<PathBuf> {
+        Some(PathBuf::from("/zed/agents/codex"))
+    }
+
+    const MISSING: &str = "plan-usage-test-no-such-cli";
+
     #[test]
     fn resolution_order() {
         let default_dir = PathBuf::from("/home/u/.codex");
-        // Defaults.
-        let tool = resolve("", "codex.binary", "PLAN_USAGE_TEST_UNSET_BIN", "codex", "PLAN_USAGE_TEST_UNSET_DIR", default_dir.clone(), &AgentEnv::new());
-        assert_eq!((tool.binary.as_str(), tool.dir_env.is_none()), ("codex", true));
+        let resolve_with = |setting: &str, bundled: fn() -> Option<PathBuf>, env: &AgentEnv| {
+            resolve(setting, "codex.binary", "PLAN_USAGE_TEST_UNSET_BIN", MISSING, bundled, "PLAN_USAGE_TEST_UNSET_DIR", default_dir.clone(), env)
+        };
 
-        // The agent's env beats the default.
+        // Defaults, with nothing on PATH and nothing bundled.
+        let tool = resolve_with("", none, &AgentEnv::new());
+        assert_eq!((tool.binary.as_str(), tool.dir_env.is_none()), (MISSING, true));
+        assert!(tool.description.contains("default, not found"), "{}", tool.description);
+
+        // Not on PATH: the copy bundled with Zed's agent.
+        let tool = resolve_with("", bundled, &AgentEnv::new());
+        assert_eq!(tool.binary, "/zed/agents/codex");
+
+        // The agent's env beats the default, and isn't replaced by the bundled copy.
         let env = agent_env(&[("PLAN_USAGE_TEST_UNSET_BIN", "/opt/codex"), ("PLAN_USAGE_TEST_UNSET_DIR", "/data/codex")]);
-        let tool = resolve("", "codex.binary", "PLAN_USAGE_TEST_UNSET_BIN", "codex", "PLAN_USAGE_TEST_UNSET_DIR", default_dir.clone(), &env);
+        let tool = resolve_with("", bundled, &env);
         assert_eq!(tool.binary, "/opt/codex");
         assert_eq!(tool.dir, PathBuf::from("/data/codex"));
         assert_eq!(tool.dir_env, Some(("PLAN_USAGE_TEST_UNSET_DIR", PathBuf::from("/data/codex"))));
         assert!(tool.description.contains("in agent_servers.codex-acp"), "{}", tool.description);
 
         // The server's own setting beats everything.
-        let tool = resolve("/usr/bin/codex", "codex.binary", "PLAN_USAGE_TEST_UNSET_BIN", "codex", "PLAN_USAGE_TEST_UNSET_DIR", default_dir, &env);
-        assert_eq!(tool.binary, "/usr/bin/codex");
+        let tool = resolve_with("/usr/bin/codex-test", none, &env);
+        assert_eq!(tool.binary, "/usr/bin/codex-test");
+    }
+
+    #[test]
+    fn names_on_path_become_full_paths() {
+        let shell = if cfg!(windows) { "cmd" } else { "sh" };
+        let tool = resolve(shell, "codex.binary", "PLAN_USAGE_TEST_UNSET_BIN", MISSING, none, "PLAN_USAGE_TEST_UNSET_DIR", PathBuf::from("/x"), &AgentEnv::new());
+        assert!(Path::new(&tool.binary).is_absolute(), "{}", tool.binary);
     }
 }

@@ -34,7 +34,7 @@ pub fn credentials_path(settings: &ClaudeSettings, tool: &Tool) -> PathBuf {
     if settings.credentials_path.is_empty() {
         tool.dir.join(".credentials.json")
     } else {
-        crate::expand_home(&settings.credentials_path)
+        crate::paths::expand_home(&settings.credentials_path)
     }
 }
 

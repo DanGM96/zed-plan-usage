@@ -38,7 +38,7 @@ const FALLBACK_CLI_VERSION: &str = "0.179.0";
 /// (`CODEX_HOME`).
 pub fn sessions_dir(settings: &CodexSettings, tool: &Tool) -> PathBuf {
     if !settings.sessions_path.is_empty() {
-        return crate::expand_home(&settings.sessions_path);
+        return crate::paths::expand_home(&settings.sessions_path);
     }
     tool.dir.join("sessions")
 }

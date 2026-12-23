@@ -124,7 +124,7 @@ impl Cache {
         std::env::var_os("XDG_CACHE_HOME")
             .map(PathBuf::from)
             .filter(|p| p.is_absolute())
-            .unwrap_or_else(|| crate::home_dir().join(".cache"))
+            .unwrap_or_else(|| crate::paths::home_dir().join(".cache"))
             .join("zed-plan-usage")
     }
 

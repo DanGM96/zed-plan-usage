@@ -10,12 +10,13 @@ mod codex;
 mod format;
 mod http;
 mod logging;
+mod paths;
+mod process;
 mod settings;
 mod tools;
 mod usage;
 mod zed_chatgpt;
 
-use std::path::PathBuf;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -37,17 +38,6 @@ const CONFIGURATION_ID: &str = "plan-usage/configuration";
 const TICK: Duration = Duration::from_secs(15);
 /// Start the progress item even if Zed never answers the create request.
 const PROGRESS_READY_TIMEOUT: Duration = Duration::from_secs(10);
-
-pub fn home_dir() -> PathBuf {
-    std::env::home_dir().unwrap_or_else(|| PathBuf::from("/"))
-}
-
-pub fn expand_home(path: &str) -> PathBuf {
-    match path.strip_prefix("~/") {
-        Some(rest) => home_dir().join(rest),
-        None => PathBuf::from(path),
-    }
-}
 
 enum Event {
     Settings(Settings),

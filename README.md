@@ -25,8 +25,10 @@ parts:
 
 The server reads usage from these sources:
 
-- **Claude** uses Anthropic's undocumented OAuth usage endpoint with the token
-  in `~/.claude/.credentials.json`. The server never renews the token itself,
+- **Claude** uses Anthropic's undocumented OAuth usage endpoint with Claude
+  Code's token. On macOS, Claude Code keeps it in the Keychain, and the server
+  reads it through Apple's `security` tool, which Claude Code also uses, so no
+  prompt appears. Elsewhere it's in `~/.claude/.credentials.json`. The server never renews the token itself,
   because rotating it outside Claude Code could sign Claude Code out. When
   the token is expired or rejected, the server runs Claude Code's own
   `claude -p "/usage"` command. That command calls no model and uses no

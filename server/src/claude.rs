@@ -1,8 +1,9 @@
 //! Claude plan usage from Anthropic's OAuth usage endpoint.
 //!
 //! The endpoint is undocumented, so parsing is lenient. The OAuth token comes
-//! from Claude Code's credentials file and is never refreshed here: refreshing
-//! rotates the refresh token and could sign Claude Code out.
+//! from Claude Code's credentials: the macOS Keychain, or a file elsewhere.
+//! It's never refreshed here: refreshing rotates the refresh token and could
+//! sign Claude Code out.
 //!
 //! When the token is expired or rejected, the server runs Claude Code's own
 //! `/usage` command (`claude -p "/usage"`). It's a local command that makes
@@ -11,7 +12,6 @@
 //! retries with the new token.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -28,14 +28,53 @@ const FALLBACK_CLI_VERSION: &str = "2.1.352";
 const TOKEN_EXPIRED: &str = "token expired, run claude to renew it";
 const RENEW_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// The credentials file: the `credentials_path` setting, or
-/// `.credentials.json` in Claude's config directory (`CLAUDE_CONFIG_DIR`).
-pub fn credentials_path(settings: &ClaudeSettings, tool: &Tool) -> PathBuf {
-    if settings.credentials_path.is_empty() {
-        tool.dir.join(".credentials.json")
-    } else {
-        crate::paths::expand_home(&settings.credentials_path)
+const KEYCHAIN_SERVICE: &str = "Claude Code-credentials";
+
+/// Where Claude Code keeps its token.
+#[derive(Debug, Clone, PartialEq)]
+pub enum CredentialSource {
+    /// `.credentials.json` in Claude's config directory, or the file set in
+    /// `credentials_path` (`custom`).
+    File { path: PathBuf, custom: bool },
+    /// The macOS Keychain, trying each service name in order, then the file.
+    Keychain { services: Vec<String>, file: PathBuf },
+}
+
+impl CredentialSource {
+    /// Identifies the source in the shared cache and the log.
+    pub fn describe(&self) -> String {
+        match self {
+            CredentialSource::File { path, .. } => path.display().to_string(),
+            CredentialSource::Keychain { services, file } => {
+                format!("Keychain {}, then {}", services.join(" or "), file.display())
+            }
+        }
     }
+}
+
+/// The `credentials_path` setting, or else Claude Code's own store: the
+/// Keychain on macOS and `.credentials.json` in its config directory
+/// elsewhere. With `CLAUDE_CONFIG_DIR` set, recent Claude Code versions name
+/// the Keychain item after a hash of that directory, and older ones use the
+/// plain name.
+pub fn credential_source(settings: &ClaudeSettings, tool: &Tool) -> CredentialSource {
+    if !settings.credentials_path.is_empty() {
+        return CredentialSource::File {
+            path: crate::paths::expand_home(&settings.credentials_path),
+            custom: true,
+        };
+    }
+    let file = tool.dir.join(".credentials.json");
+    if !cfg!(target_os = "macos") {
+        return CredentialSource::File { path: file, custom: false };
+    }
+    let mut services = Vec::new();
+    if let Some((_, dir)) = &tool.dir_env {
+        let hash = crate::keyring::sha256_prefix(&dir.to_string_lossy(), 8);
+        services.push(format!("{KEYCHAIN_SERVICE}-{hash}"));
+    }
+    services.push(KEYCHAIN_SERVICE.to_owned());
+    CredentialSource::Keychain { services, file }
 }
 
 /// Version string for the User-Agent, from `claude --version`.
@@ -56,34 +95,64 @@ impl Credentials {
     }
 }
 
-fn read_credentials(path: &Path, custom_path: bool) -> Result<Credentials, FetchError> {
-    let text = match std::fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound && !custom_path => {
-            return Err(FetchError::Absent);
+fn read_credentials(source: &CredentialSource) -> Result<Credentials, FetchError> {
+    match source {
+        CredentialSource::File { path, custom } => read_file(path, *custom),
+        CredentialSource::Keychain { services, file } => match read_keychain(services)? {
+            Some(text) => parse_credentials(&text, "the Keychain", false),
+            None => read_file(file, false),
+        },
+    }
+}
+
+fn read_file(path: &Path, custom: bool) -> Result<Credentials, FetchError> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => parse_credentials(&text, &path.display().to_string(), custom),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound && !custom => Err(FetchError::Absent),
+        Err(err) => Err(FetchError::Failed(format!("can't read {}: {err}", path.display()))),
+    }
+}
+
+/// The first Keychain item found among `services`.
+#[cfg(target_os = "macos")]
+fn read_keychain(services: &[String]) -> Result<Option<String>, FetchError> {
+    use crate::keyring::Lookup;
+    for service in services {
+        match crate::keyring::find_generic_password(service) {
+            Lookup::Found(secret) => {
+                crate::logging::debug(&format!("Claude: token from Keychain item {service}"));
+                return Ok(Some(String::from_utf8_lossy(&secret).into_owned()));
+            }
+            Lookup::NotFound => {}
+            Lookup::Locked => return Err(FetchError::Failed("the Keychain is locked".into())),
+            Lookup::Failed(msg) => return Err(FetchError::Failed(msg)),
         }
-        Err(err) => {
-            return Err(FetchError::Failed(format!(
-                "can't read {}: {err}",
-                path.display()
-            )));
-        }
-    };
-    let json: Value = serde_json::from_str(&text)
-        .map_err(|err| FetchError::Failed(format!("invalid credentials file: {err}")))?;
+    }
+    Ok(None)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn read_keychain(_services: &[String]) -> Result<Option<String>, FetchError> {
+    Ok(None)
+}
+
+/// Parses Claude Code's credentials JSON. `origin` names where it came from,
+/// for errors.
+fn parse_credentials(text: &str, origin: &str, custom: bool) -> Result<Credentials, FetchError> {
+    let json: Value = serde_json::from_str(text)
+        .map_err(|err| FetchError::Failed(format!("invalid credentials in {origin}: {err}")))?;
     let oauth = &json["claudeAiOauth"];
-    // No subscription sign-in: an API key, Bedrock, or Vertex setup, or a
-    // file holding only MCP sign-ins. There are no plan limits to show.
+    // No subscription sign-in: an API key, Bedrock, or Vertex setup, or
+    // credentials holding only MCP sign-ins. There are no plan limits to show.
     let Some(access_token) = oauth["accessToken"].as_str().filter(|t| !t.is_empty()) else {
-        return Err(if custom_path {
-            FetchError::Failed(format!("no Claude sign-in in {}", path.display()))
+        return Err(if custom {
+            FetchError::Failed(format!("no Claude sign-in in {origin}"))
         } else {
             FetchError::Absent
         });
     };
-    let access_token = access_token.to_owned();
     Ok(Credentials {
-        access_token,
+        access_token: access_token.to_owned(),
         expires_at_ms: oauth["expiresAt"].as_i64(),
         subscription_type: oauth["subscriptionType"].as_str().map(str::to_owned),
     })
@@ -139,11 +208,10 @@ fn request_usage(creds: &Credentials, cli_version: &str) -> Result<Usage, Reques
 /// recently, so a sign-in that can't be renewed doesn't run `claude` every
 /// refresh.
 pub fn fetch(settings: &ClaudeSettings, tool: &Tool, cli_version: &str, renew_allowed: bool) -> Fetched {
-    let path = credentials_path(settings, tool);
-    let custom_path = !settings.credentials_path.is_empty();
+    let source = credential_source(settings, tool);
     let done = |result| Fetched { result, started_helper: false };
 
-    let creds = match read_credentials(&path, custom_path) {
+    let creds = match read_credentials(&source) {
         Ok(creds) => creds,
         Err(err) => return done(Err(err)),
     };
@@ -164,7 +232,7 @@ pub fn fetch(settings: &ClaudeSettings, tool: &Tool, cli_version: &str, renew_al
             crate::logging::warn(&format!("Claude token renewal failed: {err}"));
             Err(FetchError::Failed(TOKEN_EXPIRED.into()))
         }
-        Ok(()) => match read_credentials(&path, custom_path) {
+        Ok(()) => match read_credentials(&source) {
             Ok(renewed) if renewed.access_token != creds.access_token && !renewed.expired() => {
                 crate::logging::info("Claude token renewed by running claude /usage");
                 match request_usage(&renewed, cli_version) {
@@ -186,7 +254,7 @@ pub fn fetch(settings: &ClaudeSettings, tool: &Tool, cli_version: &str, renew_al
 /// Runs `claude -p "/usage"` so Claude Code renews its token. The flags keep
 /// the run small: no MCP servers and no saved session.
 fn renew(tool: &Tool) -> Result<(), String> {
-    run_with_timeout(
+    crate::process::run(
         tool.command()
             .args(["-p", "/usage", "--no-session-persistence", "--strict-mcp-config"])
             .current_dir({
@@ -196,48 +264,7 @@ fn renew(tool: &Tool) -> Result<(), String> {
             }),
         RENEW_TIMEOUT,
     )
-}
-
-/// Runs `command` to completion, killing it after `timeout`. Errors include
-/// the start of its stderr.
-fn run_with_timeout(command: &mut Command, timeout: Duration) -> Result<(), String> {
-    let program = command.get_program().to_string_lossy().into_owned();
-    let mut child = command
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|err| format!("can't start {program}: {err}"))?;
-
-    // Drain stderr on a thread so a chatty child can't block on a full pipe.
-    let stderr = child.stderr.take().map(|mut pipe| {
-        std::thread::spawn(move || {
-            let mut text = String::new();
-            let _ = std::io::Read::read_to_string(&mut pipe, &mut text);
-            text
-        })
-    });
-    let stderr_text = |handle: Option<std::thread::JoinHandle<String>>| {
-        let text = handle.and_then(|h| h.join().ok()).unwrap_or_default();
-        text.trim().chars().take(300).collect::<String>()
-    };
-
-    let deadline = Instant::now() + timeout;
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) if status.success() => return Ok(()),
-            Ok(Some(status)) => {
-                return Err(format!("{program} exited with {status}: {}", stderr_text(stderr)));
-            }
-            Ok(None) if Instant::now() >= deadline => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(format!("{program} timed out after {}s", timeout.as_secs_f32()));
-            }
-            Ok(None) => std::thread::sleep(Duration::from_millis(50)),
-            Err(err) => return Err(err.to_string()),
-        }
-    }
+    .map(drop)
 }
 
 fn parse_time(value: &Value) -> Option<i64> {
@@ -385,12 +412,23 @@ mod tests {
         assert!(matches!(parse(&json, None), Err(FetchError::Failed(_))));
     }
 
-    fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
-        let path = dir.join(name);
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        path
+    /// A fake CLI that exits with `code`: a shell script, or a batch file on
+    /// Windows.
+    fn fake_cli(dir: &Path, name: &str, code: i32) -> PathBuf {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let path = dir.join(name);
+            std::fs::write(&path, format!("#!/bin/sh\nexit {code}\n")).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            path
+        }
+        #[cfg(windows)]
+        {
+            let path = dir.join(format!("{name}.cmd"));
+            std::fs::write(&path, format!("@exit /b {code}\r\n")).unwrap();
+            path
+        }
     }
 
     fn temp_dir(name: &str) -> PathBuf {
@@ -401,32 +439,12 @@ mod tests {
     }
 
     #[test]
-    fn helper_runs_report_failures() {
-        let dir = temp_dir("helper");
-        let short = Duration::from_millis(300);
-        let ok = script(&dir, "ok", "exit 0");
-        assert!(run_with_timeout(&mut Command::new(&ok), short).is_ok());
-
-        let fails = script(&dir, "fails", "echo 'not signed in' >&2; exit 3");
-        let err = run_with_timeout(&mut Command::new(&fails), short).unwrap_err();
-        assert!(err.contains("exit status: 3") && err.contains("not signed in"), "{err}");
-
-        let hangs = script(&dir, "hangs", "sleep 5");
-        let err = run_with_timeout(&mut Command::new(&hangs), short).unwrap_err();
-        assert!(err.contains("timed out"), "{err}");
-
-        let err = run_with_timeout(&mut Command::new(dir.join("missing")), short).unwrap_err();
-        assert!(err.contains("can't start"), "{err}");
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
     fn expired_token_renewal_is_limited_and_checked() {
         let dir = temp_dir("renew");
         let creds = dir.join("credentials.json");
         std::fs::write(&creds, r#"{"claudeAiOauth":{"accessToken":"old","expiresAt":1000}}"#).unwrap();
         // A `claude` that exits cleanly without renewing anything.
-        let fake = script(&dir, "claude", "exit 0");
+        let fake = fake_cli(&dir, "claude", 0);
         let settings = ClaudeSettings {
             enabled: true,
             credentials_path: creds.display().to_string(),
@@ -448,10 +466,41 @@ mod tests {
     }
 
     #[test]
+    fn credential_sources() {
+        let mut tool = crate::tools::Tool {
+            binary: "claude".into(),
+            dir: PathBuf::from("/home/u/.claude"),
+            dir_env: None,
+            description: String::new(),
+        };
+        let settings = ClaudeSettings::default();
+        let file = PathBuf::from("/home/u/.claude/.credentials.json");
+        if cfg!(target_os = "macos") {
+            assert_eq!(
+                credential_source(&settings, &tool),
+                CredentialSource::Keychain { services: vec![KEYCHAIN_SERVICE.into()], file: file.clone() }
+            );
+            tool.dir_env = Some(("CLAUDE_CONFIG_DIR", PathBuf::from("/home/u/.claude-work")));
+            let CredentialSource::Keychain { services, .. } = credential_source(&settings, &tool) else {
+                panic!("expected the Keychain");
+            };
+            let hash = crate::keyring::sha256_prefix("/home/u/.claude-work", 8);
+            assert_eq!(services, [format!("{KEYCHAIN_SERVICE}-{hash}"), KEYCHAIN_SERVICE.to_owned()]);
+        } else {
+            assert_eq!(credential_source(&settings, &tool), CredentialSource::File { path: file, custom: false });
+        }
+        let custom = ClaudeSettings { credentials_path: "/x/creds.json".into(), ..settings };
+        assert_eq!(
+            credential_source(&custom, &tool),
+            CredentialSource::File { path: PathBuf::from("/x/creds.json"), custom: true }
+        );
+    }
+
+    #[test]
     fn missing_default_credentials_means_absent() {
         let path = Path::new("/nonexistent/.credentials.json");
-        assert!(matches!(read_credentials(path, false), Err(FetchError::Absent)));
-        assert!(matches!(read_credentials(path, true), Err(FetchError::Failed(_))));
+        assert!(matches!(read_file(path, false), Err(FetchError::Absent)));
+        assert!(matches!(read_file(path, true), Err(FetchError::Failed(_))));
     }
 
     #[test]
@@ -460,8 +509,8 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(".credentials.json");
         std::fs::write(&path, r#"{"mcpOAuth":{"server":{"accessToken":"x"}}}"#).unwrap();
-        assert!(matches!(read_credentials(&path, false), Err(FetchError::Absent)));
-        assert!(matches!(read_credentials(&path, true), Err(FetchError::Failed(_))));
+        assert!(matches!(read_file(&path, false), Err(FetchError::Absent)));
+        assert!(matches!(read_file(&path, true), Err(FetchError::Failed(_))));
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

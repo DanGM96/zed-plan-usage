@@ -9,6 +9,7 @@ mod claude;
 mod codex;
 mod format;
 mod http;
+mod keyring;
 mod logging;
 mod paths;
 mod process;
@@ -229,7 +230,7 @@ impl Poller {
                     Provider::Claude => format!(
                         "{}|{}",
                         claude_tool.binary,
-                        claude::credentials_path(&settings.claude, &claude_tool).display()
+                        claude::credential_source(&settings.claude, &claude_tool).describe()
                     ),
                     Provider::Codex => format!(
                         "{}|{}",

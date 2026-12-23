@@ -47,11 +47,46 @@ pub fn countdown(resets_at: i64, now: i64) -> String {
     }
 }
 
-fn format_window(window: &Window, settings: &Settings, now: i64, with_reset: bool) -> String {
+/// Marks a window that is on track to run out before it resets.
+const PACE_MARKER: &str = "↑";
+/// Below either share, a projection says more about noise than about pace.
+const MIN_PACE_ELAPSED: f64 = 0.1;
+const MIN_PACE_USED_PERCENT: f64 = 10.0;
+
+/// Usage the window would reach by its reset at the rate so far, once enough
+/// of the window has passed to tell.
+pub fn projected_percent(window: &Window, now: i64) -> Option<f64> {
+    let total = window.duration_mins? * 60;
+    let left = window.resets_at? - now;
+    if total <= 0 || left <= 0 || left > total {
+        return None;
+    }
+    let elapsed = (total - left) as f64 / total as f64;
+    if elapsed < MIN_PACE_ELAPSED || window.used_percent < MIN_PACE_USED_PERCENT {
+        return None;
+    }
+    Some(window.used_percent / elapsed)
+}
+
+fn format_window(window: &Window, settings: &Settings, now: i64, full: bool) -> String {
     let level = threshold_level(window.used_percent, settings);
     let mut text = format!("{} {:.0}%{}", window.label, window.used_percent, marker(level));
-    if with_reset && let Some(at) = window.resets_at {
-        text.push_str(&format!(" ({})", countdown(at, now)));
+    let projected = projected_percent(window, now)
+        .filter(|p| settings.show_pace && *p >= 100.0 && window.used_percent < 100.0);
+    if projected.is_some() {
+        text.push_str(PACE_MARKER);
+    }
+    if full {
+        let details: Vec<String> = [
+            window.resets_at.map(|at| countdown(at, now)),
+            projected.map(|p| format!("pace {p:.0}%")),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        if !details.is_empty() {
+            text.push_str(&format!(" ({})", details.join(", ")));
+        }
     }
     text
 }
@@ -243,14 +278,14 @@ mod tests {
     #[test]
     fn standard_fits_the_status_bar() {
         let text = bar_message(&state(), &settings(DisplayMode::Standard), NOW);
-        assert_eq!(text, "C 5h 26% 7d 3% | X 5h 81%! 7d 96%!!");
+        assert_eq!(text, "C 5h 26% 7d 3% | X 5h 81%!↑ 7d 96%!!");
         assert!("Usage: ".len() + text.len() <= 50);
     }
 
     #[test]
     fn compact_shows_shortest_window() {
         let text = bar_message(&state(), &settings(DisplayMode::Compact), NOW);
-        assert_eq!(text, "C 5h 26% | X 5h 81%!");
+        assert_eq!(text, "C 5h 26% | X 5h 81%!↑");
     }
 
     #[test]
@@ -259,7 +294,7 @@ mod tests {
         assert_eq!(
             text,
             "Claude max 5h 26% (3h12m) 7d 3% (3h12m) Opus 7d 55% (3h12m) | \
-             Codex plus 5h 81%! (3h12m) 7d 96%!! (3h12m)"
+             Codex plus 5h 81%!↑ (3h12m, pace 225%) 7d 96%!! (3h12m)"
         );
     }
 
@@ -334,5 +369,35 @@ mod tests {
         assert_eq!(bar_message(&state, &settings, NOW), "Cl 5h 26%");
         settings.claude.common.label = "  ".into();
         assert_eq!(bar_message(&state, &settings, NOW), "C 5h 26%");
+    }
+
+    /// A window `elapsed` of the way through, with `used` percent used.
+    fn paced(used: f64, elapsed: f64) -> Window {
+        let mins = 10080;
+        let left = ((1.0 - elapsed) * (mins * 60) as f64) as i64;
+        Window { resets_at: Some(NOW + left), ..window("seven_day", "7d", used, mins, true) }
+    }
+
+    #[test]
+    fn pace_projection() {
+        assert_eq!(projected_percent(&paced(60.0, 0.4), NOW).map(|p| p.round()), Some(150.0));
+        assert_eq!(projected_percent(&paced(20.0, 0.5), NOW).map(|p| p.round()), Some(40.0));
+        // Too early in the window, or too little used, to judge.
+        assert_eq!(projected_percent(&paced(9.0, 0.05), NOW), None);
+        assert_eq!(projected_percent(&paced(5.0, 0.3), NOW), None);
+        // No length or reset time: nothing to compare against.
+        assert_eq!(projected_percent(&Window { duration_mins: None, ..paced(60.0, 0.4) }, NOW), None);
+    }
+
+    #[test]
+    fn pace_marker() {
+        let settings = Settings::default();
+        assert_eq!(format_window(&paced(60.0, 0.4), &settings, NOW, false), "7d 60%↑");
+        assert_eq!(format_window(&paced(20.0, 0.5), &settings, NOW, false), "7d 20%");
+        assert!(format_window(&paced(60.0, 0.4), &settings, NOW, true).ends_with(", pace 150%)"));
+        // Already at the limit: the threshold marker says enough.
+        assert_eq!(format_window(&paced(100.0, 0.4), &settings, NOW, false), "7d 100%!!");
+        let off = Settings { show_pace: false, ..Settings::default() };
+        assert_eq!(format_window(&paced(60.0, 0.4), &off, NOW, false), "7d 60%");
     }
 }

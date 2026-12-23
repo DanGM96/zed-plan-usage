@@ -23,6 +23,8 @@ pub struct Settings {
     pub warning_threshold: f64,
     pub error_threshold: f64,
     pub alerts: bool,
+    /// Mark windows whose usage is on track to pass 100% before they reset.
+    pub show_pace: bool,
     /// `off`, `error`, `warn`, `info` (default), or `debug`.
     pub log_level: crate::logging::Level,
     pub claude: ClaudeSettings,
@@ -83,6 +85,7 @@ impl Default for Settings {
             warning_threshold: 80.0,
             error_threshold: 95.0,
             alerts: true,
+            show_pace: true,
             log_level: crate::logging::Level::default(),
             claude: ClaudeSettings::default(),
             codex: CodexSettings::default(),

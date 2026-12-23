@@ -138,6 +138,7 @@ shown are the defaults. Changes apply without restarting Zed.
       "warning_threshold": 80,
       "error_threshold": 95,
       "alerts": true,
+      "show_pace": true,
       "log_level": "info",
       "claude": {
         "enabled": true,
@@ -168,6 +169,7 @@ shown are the defaults. Changes apply without restarting Zed.
 | `display_mode` | `compact` shows the shortest window per provider. `standard` shows every main window. `full` adds the plan, reset countdowns, and per-model weekly limits. |
 | `warning_threshold`, `error_threshold` | Percentages at which a window gets a `!` or `!!` marker and, if `alerts` is on, a Zed notification. Each alert fires once per window per reset period. |
 | `alerts` | Show a notification when a window crosses a threshold. |
+| `show_pace` | Mark windows with `↑` when usage so far is on track to pass 100% before the window resets. |
 | `log_level` | `off`, `error`, `warn`, `info`, or `debug`. See [Troubleshooting](#troubleshooting). |
 | `claude.credentials_path` | Read the Claude token from another file. By default it's `.credentials.json` in Claude's config directory. |
 | `claude.binary` | Claude Code command, used for its version and to renew the token. Empty means automatic, see [Which CLIs and credentials](#which-clis-and-credentials). |
@@ -178,6 +180,11 @@ shown are the defaults. Changes apply without restarting Zed.
 ## Reading the indicator
 
 - `!` and `!!` mark windows past the warning and error thresholds.
+- `↑` marks a window on track to run out before it resets: at the rate used
+  so far, it would pass 100% by the reset time. For example, a weekly window
+  60% used with 40% of the week gone is on pace for 150%. Windows less than
+  10% through, or less than 10% used, aren't judged. `full` mode shows the
+  projection, e.g. `pace 150%`.
 - `~` after the provider letter means the data may be out of date. The last
   fetch failed, the data is old, or the Codex reading came from session logs
   because the usage request failed.

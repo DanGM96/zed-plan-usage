@@ -127,7 +127,7 @@ pub fn redact(value: &mut Value) {
     match value {
         Value::Object(map) => {
             for (key, v) in map.iter_mut() {
-                if SENSITIVE.iter().any(|s| key.eq_ignore_ascii_case(s)) || key.contains("token") {
+                if SENSITIVE.iter().any(|s| key.eq_ignore_ascii_case(s)) || key.to_ascii_lowercase().contains("token") {
                     *v = Value::String("<redacted>".into());
                 } else {
                     redact(v);
@@ -174,6 +174,7 @@ mod tests {
             "email": "a@b.c",
             "plan_type": "pro",
             "nested": [{ "account_id": "x", "access_token": "t", "used_percent": 3 }],
+            "oauth": { "accessToken": "t", "refreshToken": "t" },
         });
         redact(&mut value);
         assert_eq!(
@@ -182,6 +183,7 @@ mod tests {
                 "email": "<redacted>",
                 "plan_type": "pro",
                 "nested": [{ "account_id": "<redacted>", "access_token": "<redacted>", "used_percent": 3 }],
+                "oauth": { "accessToken": "<redacted>", "refreshToken": "<redacted>" },
             })
         );
     }

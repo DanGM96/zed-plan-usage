@@ -143,7 +143,9 @@ fn resolve(
     // exactly which binary runs.
     let binary = paths::expand_home(&binary).display().to_string();
     let (binary, binary_source) = match crate::process::which(&binary) {
-        Some(path) => (path.display().to_string(), binary_source),
+        // The CLIs start in another directory, where a relative path would
+        // point elsewhere.
+        Some(path) => (std::path::absolute(&path).unwrap_or(path).display().to_string(), binary_source),
         None if binary_source == "default" => match bundled() {
             Some(path) => (path.display().to_string(), "bundled with Zed's agent".to_owned()),
             None => (binary, "default, not found".to_owned()),

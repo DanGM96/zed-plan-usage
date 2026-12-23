@@ -1,0 +1,32 @@
+# Monthly updates, one pull request per entry. The cooldown skips versions
+# less than a week old, so a compromised release has time to be noticed.
+# Security updates ignore both and are turned on in the repository settings.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: cargo
+    directory: /server
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      server:
+        patterns: ["*"]
+  - package-ecosystem: cargo
+    directory: /extension
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      extension:
+        patterns: ["*"]

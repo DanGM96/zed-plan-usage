@@ -72,11 +72,16 @@ fn read_credentials(path: &Path, custom_path: bool) -> Result<Credentials, Fetch
     let json: Value = serde_json::from_str(&text)
         .map_err(|err| FetchError::Failed(format!("invalid credentials file: {err}")))?;
     let oauth = &json["claudeAiOauth"];
-    let access_token = oauth["accessToken"]
-        .as_str()
-        .filter(|t| !t.is_empty())
-        .ok_or_else(|| FetchError::Failed("no OAuth token in credentials file".into()))?
-        .to_owned();
+    // No subscription sign-in: an API key, Bedrock, or Vertex setup, or a
+    // file holding only MCP sign-ins. There are no plan limits to show.
+    let Some(access_token) = oauth["accessToken"].as_str().filter(|t| !t.is_empty()) else {
+        return Err(if custom_path {
+            FetchError::Failed(format!("no Claude sign-in in {}", path.display()))
+        } else {
+            FetchError::Absent
+        });
+    };
+    let access_token = access_token.to_owned();
     Ok(Credentials {
         access_token,
         expires_at_ms: oauth["expiresAt"].as_i64(),
@@ -447,5 +452,16 @@ mod tests {
         let path = Path::new("/nonexistent/.credentials.json");
         assert!(matches!(read_credentials(path, false), Err(FetchError::Absent)));
         assert!(matches!(read_credentials(path, true), Err(FetchError::Failed(_))));
+    }
+
+    #[test]
+    fn credentials_without_a_sign_in_mean_absent() {
+        let dir = std::env::temp_dir().join(format!("plan-usage-claude-nooauth-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(".credentials.json");
+        std::fs::write(&path, r#"{"mcpOAuth":{"server":{"accessToken":"x"}}}"#).unwrap();
+        assert!(matches!(read_credentials(&path, false), Err(FetchError::Absent)));
+        assert!(matches!(read_credentials(&path, true), Err(FetchError::Failed(_))));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

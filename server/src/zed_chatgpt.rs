@@ -15,6 +15,8 @@ use serde::Deserialize;
 use crate::keyring::Lookup;
 
 const ZED_CREDENTIALS_URL: &str = "https://chatgpt.com/backend-api/codex";
+// Windows finds the credential by its target name alone.
+#[cfg_attr(windows, allow(dead_code))]
 const ZED_CREDENTIALS_USERNAME: &str = "Bearer";
 
 #[derive(Debug, Deserialize)]

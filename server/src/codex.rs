@@ -240,6 +240,7 @@ fn parse_auth(json: &Value) -> Result<CodexAuth, DirectError> {
     })
 }
 
+#[cfg(all(unix, not(target_vendor = "apple")))]
 const KEYRING_SERVICE: &str = "Codex Auth";
 
 /// The keyring account Codex files its credentials under: `cli|` and the
@@ -250,8 +251,9 @@ pub fn keyring_account(home: &Path) -> String {
 }
 
 /// Codex's credentials from the keyring, as the JSON it would write to
-/// auth.json. Newer Codex versions may instead encrypt them into a file
-/// under its home; then nothing is found here and the app-server reads them.
+/// auth.json. With Codex's encrypted secrets storage (the default on
+/// Windows, behind a feature flag elsewhere), nothing is found here and the
+/// app-server reads them.
 fn read_keyring_auth(home: &Path) -> Result<Value, DirectError> {
     use crate::keyring::Lookup;
     let secret = match keyring_lookup(&keyring_account(home)) {
@@ -268,25 +270,13 @@ fn keyring_lookup(account: &str) -> crate::keyring::Lookup {
     crate::keyring::find(&[("service", KEYRING_SERVICE), ("username", account)], |_| true)
 }
 
-/// The `keyring` crate names Windows credentials `<account>.<service>` and
-/// stores the secret as UTF-16.
-#[cfg(windows)]
-fn keyring_lookup(account: &str) -> crate::keyring::Lookup {
-    use crate::keyring::Lookup;
-    match crate::keyring::read_generic(&format!("{account}.{KEYRING_SERVICE}")) {
-        Lookup::Found(blob) => match crate::keyring::utf16_to_string(&blob) {
-            Some(text) => Lookup::Found(text.into_bytes()),
-            None => Lookup::Failed("Codex's credential isn't UTF-16 text".into()),
-        },
-        other => other,
-    }
-}
-
-/// Codex's Keychain item only lets Codex read it without a prompt, so leave
-/// it to the app-server.
-#[cfg(target_os = "macos")]
+/// On macOS, Codex's Keychain item only lets Codex read it without a
+/// prompt. On Windows, Codex encrypts its credentials into a file under its
+/// home and keeps only that file's key in Credential Manager, whose entries
+/// are too small for a ChatGPT token. Either way, the app-server reads them.
+#[cfg(not(all(unix, not(target_vendor = "apple"))))]
 fn keyring_lookup(_account: &str) -> crate::keyring::Lookup {
-    crate::keyring::Lookup::Failed("Codex keeps its token in the Keychain; asking Codex for it".into())
+    crate::keyring::Lookup::Failed("Codex keeps its token where only Codex reads it; asking Codex".into())
 }
 
 fn read_config(home: &Path) -> Option<String> {

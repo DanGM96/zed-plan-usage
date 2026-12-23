@@ -11,7 +11,9 @@
 pub enum Lookup {
     Found(Vec<u8>),
     NotFound,
-    /// The item exists but its keyring is locked.
+    /// The item exists but its keyring is locked. Only Secret Service
+    /// reports this.
+    #[cfg_attr(not(all(unix, not(target_vendor = "apple"))), allow(dead_code))]
     Locked,
     Failed(String),
 }
@@ -19,7 +21,7 @@ pub enum Lookup {
 #[cfg(all(unix, not(target_vendor = "apple")))]
 pub use secret_service_store::find;
 #[cfg(windows)]
-pub use windows_store::{read_generic, utf16_to_string};
+pub use windows_store::read_generic;
 #[cfg(target_os = "macos")]
 pub use keychain::{find_generic_password, find_internet_password};
 
@@ -98,15 +100,6 @@ mod windows_store {
         };
         Lookup::Found(blob)
     }
-
-    /// Decodes a blob written as UTF-16, as the `keyring` crate does.
-    pub fn utf16_to_string(blob: &[u8]) -> Option<String> {
-        if blob.len() % 2 != 0 {
-            return None;
-        }
-        let units: Vec<u16> = blob.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect();
-        String::from_utf16(&units).ok()
-    }
 }
 
 #[cfg(target_os = "macos")]
@@ -184,13 +177,5 @@ mod tests {
     fn hashes_like_the_clis() {
         assert_eq!(sha256_prefix("", 16), "e3b0c44298fc1c14");
         assert_eq!(sha256_prefix("abc", 8), "ba7816bf");
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn decodes_utf16() {
-        let blob: Vec<u8> = "{\"a\":1}".encode_utf16().flat_map(u16::to_le_bytes).collect();
-        assert_eq!(utf16_to_string(&blob).as_deref(), Some("{\"a\":1}"));
-        assert_eq!(utf16_to_string(&[1]), None);
     }
 }

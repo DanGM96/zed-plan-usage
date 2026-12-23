@@ -1,0 +1,61 @@
+# Troubleshooting
+
+## The indicator doesn't appear
+
+The server only runs while a file in one of the languages listed in
+`extension/extension.toml` is open. After you rebuild or reinstall the
+extension, Zed stops its servers without starting them again. Focus a file in
+a listed language and run `editor: restart language server`.
+
+## A provider is missing
+
+Some setups have no plan limits to show, or keep the token where the server
+can't use it:
+
+- Claude through an API key, Amazon Bedrock, or Google Vertex AI has no plan
+  limits. Claude shows as not in use.
+- A token from `claude setup-token`, passed in `CLAUDE_CODE_OAUTH_TOKEN`, only
+  lives in that variable. The server doesn't read it.
+- Codex signed in with an API key has no plan limits.
+- Remote projects (SSH, WSL, dev containers) run the language server on the
+  remote machine, so it reads that machine's credentials. Usage appears there
+  only if the CLIs are signed in on it too.
+
+## Reading the log
+
+Every server process writes to `server.log` in the log directory below. The
+same lines appear in Zed under `dev: open language server logs` →
+`plan-usage`, but only the file survives a restart. Each line shows the time,
+the process id, and the level. Once the file passes 1 MB, it moves to
+`server.log.1`, replacing the previous one.
+
+At the default `info` level, the log records what changes:
+
+- startup, with the Zed version, the project, and the settings
+- where each CLI and credential came from
+- settings changes and shutdown
+- a provider changing state, e.g. `Claude: ok -> error: token expired, run
+  claude to renew it: ... in 310 ms`, and recovering
+- token renewals: `claude /usage` runs, `codex app-server` starts, and their
+  results
+- a provider slowing down after repeated rate limits, and speeding up again
+- panics, with a backtrace. Polling continues at the next tick.
+
+Set `"log_level": "debug"` to also log every fetch and HTTP request with its
+status and timing, and every fallback decision for Codex. Use it while
+chasing a problem, then switch back, since it adds a few lines a minute.
+
+If a usage endpoint changes its format and the server can't parse it, it saves
+the response to `unparsed-claude-response.json` or
+`unparsed-codex-response.json` next to the log, with emails, account ids, and
+tokens redacted. That file shows what the parser needs to handle.
+
+The log never contains tokens.
+
+## Where files live
+
+| OS | Shared state | Log |
+| --- | --- | --- |
+| Linux | `~/.cache/zed-plan-usage/` (or `$XDG_CACHE_HOME`) | `~/.local/state/zed-plan-usage/` (or `$XDG_STATE_HOME`) |
+| macOS | `~/Library/Caches/zed-plan-usage/` | `~/Library/Logs/zed-plan-usage/` |
+| Windows | `%LOCALAPPDATA%\zed-plan-usage\cache\` | `%LOCALAPPDATA%\zed-plan-usage\logs\` |

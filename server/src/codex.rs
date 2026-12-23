@@ -1,15 +1,18 @@
 //! Codex rate limits.
 //!
-//! Two sources:
+//! Three sources, tried in order:
 //!
-//! - The Codex app-server reads the live account, but starting it is a full
-//!   Codex startup (about a second of work, and it rewrites Codex's caches).
-//! - The session logs get a `rate_limits` record at the end of every Codex
-//!   turn on this machine. Reading the newest one is cheap.
-//!
-//! The server asks the app-server every `live_check_minutes` and reads the
-//! logs in between, so the bar updates right after local Codex use and still
-//! catches use from other devices.
+//! 1. ChatGPT's usage endpoint (`/wham/usage`), the same request Codex makes,
+//!    using the token Codex stores in `auth.json`. It's a single small HTTP
+//!    request.
+//! 2. The Codex app-server, when that token is missing, expired, or
+//!    rejected. Codex renews the token itself and saves it, so the next direct
+//!    request works again. The server never renews the token on its own:
+//!    rotating the refresh token outside Codex could sign Codex out. Starting
+//!    the app-server is a full Codex startup, so it runs at most once per
+//!    `APP_SERVER_MIN_INTERVAL`.
+//! 3. The newest `rate_limits` record in the session logs, which Codex writes
+//!    at the end of every turn on this machine.
 
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
@@ -25,66 +28,264 @@ use crate::settings::CodexSettings;
 use crate::usage::{FetchError, Usage, Window, duration_label, now_secs};
 
 const APP_SERVER_TIMEOUT: Duration = Duration::from_secs(15);
+/// Minimum time between app-server starts, so a token problem the app-server
+/// can't fix doesn't start Codex every refresh.
+pub const APP_SERVER_MIN_INTERVAL_SECS: i64 = 20 * 60;
 const TAIL_READ_BYTES: u64 = 256 * 1024;
+const DEFAULT_CHATGPT_BASE_URL: &str = "https://chatgpt.com/backend-api";
+/// Used when `codex --version` fails.
+const FALLBACK_CLI_VERSION: &str = "0.179.0";
+
+fn codex_home() -> PathBuf {
+    std::env::var_os("CODEX_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| crate::home_dir().join(".codex"))
+}
 
 pub fn sessions_dir(settings: &CodexSettings) -> PathBuf {
     if !settings.sessions_path.is_empty() {
         return crate::expand_home(&settings.sessions_path);
     }
-    std::env::var_os("CODEX_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| crate::home_dir().join(".codex"))
-        .join("sessions")
+    codex_home().join("sessions")
 }
 
-pub fn fetch(settings: &CodexSettings) -> Result<Usage, FetchError> {
+/// Version string for the User-Agent, from `codex --version`.
+pub fn cli_version(binary: &str) -> String {
+    crate::http::cli_version(binary).unwrap_or_else(|| FALLBACK_CLI_VERSION.to_owned())
+}
+
+/// What `fetch` did, so the caller can track app-server starts.
+pub struct Fetched {
+    pub result: Result<Usage, FetchError>,
+    pub started_app_server: bool,
+}
+
+/// Fetches Codex usage. `current` is the last reading, used to decide whether
+/// a log record is newer. `app_server_allowed` is false while the app-server
+/// ran recently.
+pub fn fetch(
+    settings: &CodexSettings,
+    cli_version: &str,
+    current: Option<&Usage>,
+    app_server_allowed: bool,
+) -> Fetched {
+    let done = |result| Fetched { result, started_app_server: false };
+
     // A custom sessions path means "read these logs", not the live account.
     if !settings.sessions_path.is_empty() {
-        return from_logs(&sessions_dir(settings), true);
+        return done(from_logs(&sessions_dir(settings), true));
     }
-    let app_server_err = match from_app_server(&settings.binary) {
-        Ok(usage) => return Ok(usage),
-        // Signed in with an API key: there are no plan limits to show.
-        Err(AppServerFetchError::Absent) => return Err(FetchError::Absent),
+
+    let home = codex_home();
+    let direct_err = match from_usage_endpoint(&home, cli_version) {
+        Ok(usage) => return done(Ok(usage)),
+        Err(DirectError::Fetch(err @ (FetchError::Absent | FetchError::RateLimited { .. }))) => {
+            return done(Err(err));
+        }
         Err(err) => err,
     };
-    match from_logs(&sessions_dir(settings), false) {
-        Ok(usage) => Ok(usage),
-        Err(FetchError::Absent) => Err(match app_server_err {
-            // Neither the CLI nor any logs: Codex isn't installed.
-            AppServerFetchError::NotInstalled | AppServerFetchError::Absent => FetchError::Absent,
-            AppServerFetchError::Failed(msg) => FetchError::Failed(msg),
-        }),
-        Err(log_err) => Err(log_err),
-    }
-}
 
-/// Cheap update between live checks: the newest log record if it's newer
-/// than `current`, otherwise `current` minus any windows that have reset.
-pub fn update_from_logs(settings: &CodexSettings, current: Option<&Usage>) -> Result<Usage, FetchError> {
-    let now = now_secs();
-    let from_logs = from_logs(&sessions_dir(settings), !settings.sessions_path.is_empty());
-    let Some(current) = current else {
-        return from_logs;
-    };
-    match from_logs {
-        Ok(mut newer) if newer.recorded_at > current.recorded_at => {
-            // The logs mirror the account the last live check read, so only
-            // flag them when that live check itself fell back to the logs.
-            if current.source_note.is_none() && settings.sessions_path.is_empty() {
-                newer.source_note = None;
+    if let DirectError::Auth { message, renew } = direct_err {
+        if !app_server_allowed {
+            return done(fall_back_to_logs(settings, current, message));
+        }
+        let result = match from_app_server(&settings.binary, renew) {
+            Ok(usage) => Ok(usage),
+            Err(AppServerFetchError::Absent) => Err(FetchError::Absent),
+            Err(AppServerFetchError::NotInstalled) => {
+                // No CLI to renew the token with: the logs are all that's left.
+                match from_logs(&sessions_dir(settings), false) {
+                    Ok(usage) => Ok(usage),
+                    Err(FetchError::Absent) => Err(FetchError::Absent),
+                    Err(_) => Err(FetchError::Failed(message)),
+                }
             }
-            Ok(newer)
-        }
-        _ => {
-            let mut kept = current.clone();
-            kept.windows.retain(|w| w.resets_at.is_none_or(|at| at > now));
-            Ok(kept)
-        }
+            Err(AppServerFetchError::Failed(msg)) => fall_back_to_logs(settings, current, msg),
+        };
+        return Fetched { result, started_app_server: true };
+    }
+
+    let DirectError::Fetch(err) = direct_err else { unreachable!() };
+    let message = match err {
+        FetchError::Failed(message) => message,
+        _ => "usage request failed".into(),
+    };
+    done(fall_back_to_logs(settings, current, message))
+}
+
+/// Uses the newest log record if it's newer than `current`. Otherwise returns
+/// `error`, so the cache keeps the current reading and marks it stale.
+fn fall_back_to_logs(settings: &CodexSettings, current: Option<&Usage>, error: String) -> Result<Usage, FetchError> {
+    match from_logs(&sessions_dir(settings), false) {
+        Ok(logged) if current.is_none_or(|c| logged.recorded_at > c.recorded_at) => Ok(logged),
+        _ => Err(FetchError::Failed(error)),
     }
 }
 
-fn from_app_server(binary: &str) -> Result<Usage, AppServerFetchError> {
+enum DirectError {
+    /// The token is missing, expired, or rejected. The app-server can fix
+    /// this; `renew` asks it to renew the token first.
+    Auth { message: String, renew: bool },
+    /// Anything else: not signed in with ChatGPT, HTTP 429, network errors.
+    Fetch(FetchError),
+}
+
+struct CodexAuth {
+    access_token: String,
+    account_id: Option<String>,
+}
+
+fn read_auth(home: &Path) -> Result<CodexAuth, DirectError> {
+    let auth_err = |message: &str| DirectError::Auth { message: message.into(), renew: false };
+    let path = home.join("auth.json");
+    // Codex rewrites this file when it renews the token; retry a torn read.
+    let mut json = Value::Null;
+    for attempt in 0..3 {
+        match std::fs::read_to_string(&path) {
+            Ok(text) => match serde_json::from_str::<Value>(&text) {
+                Ok(value) => {
+                    json = value;
+                    break;
+                }
+                Err(_) if attempt < 2 => thread::sleep(Duration::from_millis(100)),
+                Err(_) => return Err(auth_err("can't parse Codex auth.json")),
+            },
+            // Missing: Codex may keep credentials in the system keyring.
+            Err(_) => return Err(auth_err("no Codex auth.json")),
+        }
+    }
+    let tokens = &json["tokens"];
+    let access_token = tokens["access_token"].as_str().filter(|t| !t.is_empty());
+    if json["auth_mode"].as_str() == Some("apikey")
+        || (access_token.is_none() && json["OPENAI_API_KEY"].is_string())
+    {
+        // API-key sign-in: there are no plan limits to show.
+        return Err(DirectError::Fetch(FetchError::Absent));
+    }
+    Ok(CodexAuth {
+        access_token: access_token.ok_or_else(|| auth_err("no ChatGPT token in Codex auth.json"))?.to_owned(),
+        account_id: tokens["account_id"].as_str().map(str::to_owned),
+    })
+}
+
+/// `chatgpt_base_url` from Codex's `config.toml`, if set at the top level.
+fn configured_base_url(config: &str) -> Option<String> {
+    for line in config.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            break; // past the top-level keys
+        }
+        let Some((key, value)) = line.split_once('=') else { continue };
+        if key.trim() == "chatgpt_base_url" {
+            let value = value.split('#').next().unwrap_or("").trim();
+            return Some(value.trim_matches(|c| c == '"' || c == '\'').to_owned());
+        }
+    }
+    None
+}
+
+/// The usage URL for a ChatGPT base URL, following Codex's path rules.
+fn usage_url(base_url: &str) -> String {
+    let base = base_url.trim_end_matches('/');
+    if base.contains("/backend-api") {
+        format!("{base}/wham/usage")
+    } else {
+        format!("{base}/api/codex/usage")
+    }
+}
+
+fn from_usage_endpoint(home: &Path, cli_version: &str) -> Result<Usage, DirectError> {
+    let auth = read_auth(home)?;
+    let base_url = std::fs::read_to_string(home.join("config.toml"))
+        .ok()
+        .and_then(|config| configured_base_url(&config))
+        .unwrap_or_else(|| DEFAULT_CHATGPT_BASE_URL.to_owned());
+    let url = usage_url(&base_url);
+
+    let mut request = crate::http::agent()
+        .get(&url)
+        .header("Authorization", &format!("Bearer {}", auth.access_token))
+        .header("User-Agent", &format!("codex_cli_rs/{cli_version}"))
+        .header("Accept", "application/json");
+    if let Some(account_id) = &auth.account_id {
+        request = request.header("chatgpt-account-id", account_id);
+    }
+    let mut response = request
+        .call()
+        .map_err(|err| DirectError::Fetch(FetchError::Failed(format!("network error: {err}"))))?;
+
+    match response.status().as_u16() {
+        200..=299 => {}
+        401 | 403 => {
+            return Err(DirectError::Auth {
+                message: "Codex token expired or rejected".into(),
+                renew: true,
+            });
+        }
+        429 => return Err(DirectError::Fetch(crate::http::rate_limited(&response))),
+        status => {
+            return Err(DirectError::Fetch(FetchError::Failed(format!(
+                "usage endpoint returned HTTP {status}"
+            ))));
+        }
+    }
+    let body = response
+        .body_mut()
+        .read_to_string()
+        .map_err(|err| DirectError::Fetch(FetchError::Failed(format!("can't read response: {err}"))))?;
+    let json: Value = serde_json::from_str(&body)
+        .map_err(|err| DirectError::Fetch(FetchError::Failed(format!("invalid usage response: {err}"))))?;
+    parse_usage_endpoint(&json, now_secs()).map_err(DirectError::Fetch)
+}
+
+fn endpoint_windows(rate_limit: &Value, bucket: &str, name_prefix: Option<&str>, primary: bool, now: i64) -> Vec<Window> {
+    [("primary", "primary_window"), ("secondary", "secondary_window")]
+        .iter()
+        .filter_map(|(slot, field)| {
+            let w = &rate_limit[*field];
+            let used_percent = w["used_percent"].as_f64()?;
+            let mins = w["limit_window_seconds"].as_i64().map(|secs| secs / 60);
+            let label = window_label(slot, mins);
+            Some(Window {
+                key: format!("{bucket}:{slot}"),
+                label: match name_prefix {
+                    Some(name) => format!("{name} {label}"),
+                    None => label,
+                },
+                used_percent,
+                resets_at: w["reset_at"]
+                    .as_i64()
+                    .or_else(|| w["reset_after_seconds"].as_i64().map(|secs| now + secs)),
+                duration_mins: mins,
+                primary,
+            })
+        })
+        .collect()
+}
+
+/// Parses a `/wham/usage` response. Window keys match the app-server's, so
+/// alert history carries over between sources.
+pub fn parse_usage_endpoint(json: &Value, now: i64) -> Result<Usage, FetchError> {
+    let mut windows = endpoint_windows(&json["rate_limit"], "codex", None, true, now);
+    if let Some(additional) = json["additional_rate_limits"].as_array() {
+        for limit in additional {
+            let id = limit["metered_feature"].as_str().unwrap_or("additional");
+            let name = limit["limit_name"].as_str().unwrap_or(id);
+            windows.extend(endpoint_windows(&limit["rate_limit"], id, Some(name), false, now));
+        }
+    }
+    if windows.is_empty() {
+        return Err(FetchError::Failed("no rate limits in the usage response".into()));
+    }
+    Ok(Usage {
+        windows,
+        plan: json["plan_type"].as_str().map(str::to_owned),
+        source_note: None,
+        recorded_at: Some(now),
+    })
+}
+
+fn from_app_server(binary: &str, renew_token: bool) -> Result<Usage, AppServerFetchError> {
     let mut child = match Command::new(binary)
         .arg("app-server")
         .stdin(Stdio::piped())
@@ -98,20 +299,20 @@ fn from_app_server(binary: &str) -> Result<Usage, AppServerFetchError> {
         }
         Err(err) => return Err(AppServerFetchError::Failed(format!("can't start codex: {err}"))),
     };
-    let result = talk_to_app_server(&mut child);
+    let result = talk_to_app_server(&mut child, renew_token);
     let _ = child.kill();
     let _ = child.wait();
     result
 }
 
 /// Errors from the app-server path. `Absent` means the account has no plan limits.
-pub enum AppServerFetchError {
+enum AppServerFetchError {
     NotInstalled,
     Absent,
     Failed(String),
 }
 
-fn talk_to_app_server(child: &mut Child) -> Result<Usage, AppServerFetchError> {
+fn talk_to_app_server(child: &mut Child, renew_token: bool) -> Result<Usage, AppServerFetchError> {
     let fail = |msg: &str| AppServerFetchError::Failed(format!("codex app-server: {msg}"));
     let mut stdin = child.stdin.take().ok_or_else(|| fail("no stdin"))?;
     let stdout = child.stdout.take().ok_or_else(|| fail("no stdout"))?;
@@ -153,7 +354,9 @@ fn talk_to_app_server(child: &mut Child) -> Result<Usage, AppServerFetchError> {
     }
     send(&mut stdin, &json!({ "method": "initialized" })).map_err(|err| fail(&err.to_string()))?;
 
-    let account = request(&mut stdin, 2, "account/read", Some(json!({ "refreshToken": false })))?;
+    // `refreshToken: true` makes Codex renew its token through its normal
+    // flow and save it, so the direct request works again.
+    let account = request(&mut stdin, 2, "account/read", Some(json!({ "refreshToken": renew_token })))?;
     if account["result"]["account"]["type"].as_str() != Some("chatgpt") {
         return Err(AppServerFetchError::Absent);
     }
@@ -436,20 +639,75 @@ mod tests {
         assert_eq!(labels, ["7d"]);
     }
 
-    fn settings_for(dir: &Path) -> CodexSettings {
-        CodexSettings {
-            sessions_path: dir.display().to_string(),
-            ..CodexSettings::default()
-        }
+    #[test]
+    fn parses_usage_endpoint_response() {
+        let text = std::fs::read_to_string(fixtures().join("codex_wham_usage.json")).unwrap();
+        let usage = parse_usage_endpoint(&serde_json::from_str(&text).unwrap(), 1_000).unwrap();
+        assert_eq!(usage.plan.as_deref(), Some("prolite"));
+        assert_eq!(usage.recorded_at, Some(1_000));
+        let summary: Vec<_> = usage
+            .windows
+            .iter()
+            .map(|w| (w.key.as_str(), w.label.as_str(), w.used_percent, w.resets_at, w.primary))
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                ("codex:primary", "7d", 30.0, Some(1798327254), true),
+                // No reset_at: computed from reset_after_seconds.
+                ("codex_other:primary", "GPT-6 Pro 5h", 70.0, Some(1_000 + 900), false),
+            ]
+        );
     }
 
-    fn live_usage(used: f64, recorded_at: i64, resets_at: i64) -> Usage {
+    #[test]
+    fn usage_url_follows_codex_path_rules() {
+        assert_eq!(usage_url(DEFAULT_CHATGPT_BASE_URL), "https://chatgpt.com/backend-api/wham/usage");
+        assert_eq!(usage_url("https://chatgpt.com/backend-api/"), "https://chatgpt.com/backend-api/wham/usage");
+        assert_eq!(usage_url("https://codex.example.com"), "https://codex.example.com/api/codex/usage");
+    }
+
+    #[test]
+    fn reads_base_url_from_top_level_config_only() {
+        let config = "model = \"x\"\nchatgpt_base_url = \"https://example.com/backend-api\" # proxy\n";
+        assert_eq!(configured_base_url(config).as_deref(), Some("https://example.com/backend-api"));
+        let nested = "[profiles.work]\nchatgpt_base_url = \"https://nested.example\"\n";
+        assert_eq!(configured_base_url(nested), None);
+    }
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("plan-usage-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn auth_file_handling() {
+        let dir = temp_dir("auth");
+        // Missing file: let the app-server handle it (e.g. keyring storage).
+        assert!(matches!(read_auth(&dir), Err(DirectError::Auth { renew: false, .. })));
+
+        std::fs::write(dir.join("auth.json"), r#"{"auth_mode":"apikey","OPENAI_API_KEY":"k"}"#).unwrap();
+        assert!(matches!(read_auth(&dir), Err(DirectError::Fetch(FetchError::Absent))));
+
+        std::fs::write(
+            dir.join("auth.json"),
+            r#"{"auth_mode":"chatgpt","tokens":{"access_token":"t","account_id":"a"}}"#,
+        )
+        .unwrap();
+        let auth = read_auth(&dir).ok().unwrap();
+        assert_eq!((auth.access_token.as_str(), auth.account_id.as_deref()), ("t", Some("a")));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn reading(used: f64, recorded_at: i64) -> Usage {
         Usage {
             windows: vec![Window {
                 key: "codex:primary".into(),
                 label: "7d".into(),
                 used_percent: used,
-                resets_at: Some(resets_at),
+                resets_at: Some(now_secs() + 86400),
                 duration_mins: Some(10080),
                 primary: true,
             }],
@@ -460,29 +718,26 @@ mod tests {
     }
 
     #[test]
-    fn newer_log_record_replaces_live_reading() {
-        let dir = std::env::temp_dir().join(format!("plan-usage-codex-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let resets_at = now_secs() + 86400;
+    fn log_fallback_only_replaces_older_readings() {
+        let dir = temp_dir("logs");
         let line = format!(
-            r#"{{"timestamp":"{}","type":"event_msg","payload":{{"type":"token_count","rate_limits":{{"limit_id":"codex","primary":{{"used_percent":31.0,"window_minutes":10080,"resets_at":{resets_at}}},"secondary":null,"plan_type":"plus"}}}}}}"#,
-            jiff::Timestamp::from_second(now_secs() - 60).unwrap()
+            r#"{{"timestamp":"{}","type":"event_msg","payload":{{"type":"token_count","rate_limits":{{"limit_id":"codex","primary":{{"used_percent":31.0,"window_minutes":10080,"resets_at":{}}},"secondary":null,"plan_type":"plus"}}}}}}"#,
+            jiff::Timestamp::from_second(now_secs() - 60).unwrap(),
+            now_secs() + 86400,
         );
         std::fs::write(dir.join("rollout.jsonl"), line + "\n").unwrap();
-        let settings = settings_for(&dir);
+        let settings = CodexSettings {
+            sessions_path: dir.display().to_string(),
+            ..CodexSettings::default()
+        };
 
-        // Live reading older than the log record: the log wins.
-        let older = live_usage(30.0, now_secs() - 600, resets_at);
-        let updated = update_from_logs(&settings, Some(&older)).unwrap();
-        assert_eq!(updated.windows[0].used_percent, 31.0);
+        // The log record is newer than the last reading: use it, marked as a log reading.
+        let logged = fall_back_to_logs(&settings, Some(&reading(30.0, now_secs() - 600)), "boom".into()).unwrap();
+        assert_eq!((logged.windows[0].used_percent, logged.source_note.as_deref()), (31.0, Some("log")));
 
-        // Live reading newer than the log record: keep it.
-        let newer = live_usage(30.0, now_secs(), resets_at);
-        assert_eq!(update_from_logs(&settings, Some(&newer)).unwrap(), newer);
-
-        // A kept reading loses windows that have reset.
-        let expired = live_usage(30.0, now_secs(), now_secs() - 1);
-        assert!(update_from_logs(&settings, Some(&expired)).unwrap().windows.is_empty());
+        // The last reading is newer: report the error so the cache keeps it.
+        let kept = fall_back_to_logs(&settings, Some(&reading(30.0, now_secs())), "boom".into());
+        assert!(matches!(kept, Err(FetchError::Failed(msg)) if msg == "boom"));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

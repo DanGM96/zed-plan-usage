@@ -37,10 +37,10 @@ pub struct Entry {
     /// The provider isn't installed or signed in.
     pub absent: bool,
     pub backoff_until: Option<i64>,
-    /// Last check against the live account, for providers that also have a
-    /// cheaper local source (Codex).
+    /// Last time this provider started a helper process (the Codex
+    /// app-server), to limit how often that happens.
     #[serde(default)]
-    pub live_checked_at: Option<i64>,
+    pub app_server_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]

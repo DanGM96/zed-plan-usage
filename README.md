@@ -28,14 +28,15 @@ The server reads usage from these sources:
 - **Claude** uses Anthropic's undocumented OAuth usage endpoint with the token
   in `~/.claude/.credentials.json`. The server never refreshes the token. When
   it expires, running `claude` renews it.
-- **Codex** has two sources. `codex app-server` reads the live account, but
-  each start is a full Codex startup that also rewrites Codex's caches. Codex
-  also writes a `rate_limits` record to `~/.codex/sessions` (or
-  `$CODEX_HOME/sessions`) at the end of every turn, and reading it is cheap.
-  The server checks the live account every `codex.live_check_minutes` and reads
-  the newest log record at every refresh in between. The bar updates as soon
-  as a Codex turn on this machine finishes. Use from other devices shows up at
-  the next live check. If the app-server fails, the logs are used alone.
+- **Codex** uses ChatGPT's usage endpoint (`/wham/usage`), the same request
+  Codex makes, with the token Codex stores in `~/.codex/auth.json` (or
+  `$CODEX_HOME/auth.json`). It also honours `chatgpt_base_url` in Codex's
+  `config.toml`. The server never renews this token either. When it's missing,
+  expired, or rejected, the server starts `codex app-server` once and asks
+  Codex to renew it, so you never need to run anything by hand. The
+  app-server runs at most once every 20 minutes. If both fail, the server
+  falls back to the newest `rate_limits` record that Codex writes to
+  `~/.codex/sessions` after each turn.
 
 Zed starts one server per open project. The servers share state in
 `~/.cache/zed-plan-usage/`, so each provider is fetched once per refresh
@@ -74,12 +75,7 @@ shown are the defaults. Changes apply without restarting Zed.
       "error_threshold": 95,
       "alerts": true,
       "claude": { "enabled": true, "credentials_path": "" },
-      "codex": {
-        "enabled": true,
-        "binary": "codex",
-        "live_check_minutes": 20,
-        "sessions_path": ""
-      }
+      "codex": { "enabled": true, "binary": "codex", "sessions_path": "" }
     }
   }
 }
@@ -92,16 +88,15 @@ shown are the defaults. Changes apply without restarting Zed.
 | `warning_threshold`, `error_threshold` | Percentages at which a window gets a `!` or `!!` marker and, if `alerts` is on, a Zed notification. Each alert fires once per window per reset period. |
 | `alerts` | Show a notification when a window crosses a threshold. |
 | `claude.credentials_path` | Read the Claude token from another file. |
-| `codex.binary` | Command used to start `codex app-server`. |
-| `codex.live_check_minutes` | Minutes between live account checks. Lower it if you often use Codex on other devices. The minimum is 1. |
+| `codex.binary` | Codex command, used for its version and to start `codex app-server` when the token needs renewing. |
 | `codex.sessions_path` | Read Codex usage only from the logs in this directory, skipping the live account. |
 
 ## Reading the indicator
 
 - `!` and `!!` mark windows past the warning and error thresholds.
 - `~` after the provider letter means the data may be out of date. The last
-  fetch failed, the data is old, or the Codex reading came only from session
-  logs because the live check failed.
+  fetch failed, the data is old, or the Codex reading came from session logs
+  because the usage request failed.
 - `C error` means Claude has no data yet and the last fetch failed. Switch to
   `full` mode, or hover the indicator, to see the error.
 - Zed truncates the status text after 50 bytes and shows the whole text on

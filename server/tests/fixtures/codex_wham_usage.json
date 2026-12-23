@@ -1,0 +1,27 @@
+{
+  "user_id": "user-redacted",
+  "account_id": "account-redacted",
+  "email": "redacted@example.com",
+  "plan_type": "prolite",
+  "rate_limit": {
+    "allowed": true,
+    "limit_reached": false,
+    "primary_window": {"used_percent": 30, "limit_window_seconds": 604800, "reset_after_seconds": 317589, "reset_at": 1798327254},
+    "secondary_window": null
+  },
+  "code_review_rate_limit": null,
+  "additional_rate_limits": [
+    {
+      "limit_name": "GPT-6 Pro",
+      "metered_feature": "codex_other",
+      "rate_limit": {
+        "primary_window": {"used_percent": 70, "limit_window_seconds": 18000, "reset_after_seconds": 900},
+        "secondary_window": null
+      }
+    }
+  ],
+  "credits": {"has_credits": false, "unlimited": false, "overage_limit_reached": false, "balance": "0"},
+  "spend_control": {"reached": false, "individual_limit": null},
+  "rate_limit_reached_type": null,
+  "promo": null
+}

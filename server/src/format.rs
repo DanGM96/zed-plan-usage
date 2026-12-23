@@ -79,22 +79,27 @@ fn provider_segment(provider: Provider, entry: Option<&Entry>, settings: &Settin
         });
     };
 
+    // A window past its reset time no longer reflects usage. Hide it until
+    // the next reading arrives.
+    let current = || usage.windows.iter().filter(|w| w.resets_at.is_none_or(|at| at > now));
     let windows: Vec<&Window> = match settings.display_mode {
-        DisplayMode::Compact => usage
-            .windows
-            .iter()
+        DisplayMode::Compact => current()
             .filter(|w| w.primary)
             .min_by_key(|w| w.duration_mins.unwrap_or(i64::MAX))
             .into_iter()
             .collect(),
-        DisplayMode::Standard => usage.windows.iter().filter(|w| w.primary).collect(),
-        DisplayMode::Full => usage.windows.iter().collect(),
+        DisplayMode::Standard => current().filter(|w| w.primary).collect(),
+        DisplayMode::Full => current().collect(),
     };
-    let body = windows
-        .iter()
-        .map(|w| format_window(w, settings, now, full))
-        .collect::<Vec<_>>()
-        .join(" ");
+    let body = if windows.is_empty() {
+        "…".to_owned()
+    } else {
+        windows
+            .iter()
+            .map(|w| format_window(w, settings, now, full))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
 
     let stale = is_stale(entry, settings, now);
     if full {
@@ -297,6 +302,13 @@ mod tests {
         let codex = state.providers.get_mut(&Provider::Codex).unwrap();
         codex.usage.as_mut().unwrap().windows[0].used_percent = 97.0;
         assert_eq!(collect_alerts(&mut state, &s, NOW + 120).len(), 1);
+    }
+
+    #[test]
+    fn hides_windows_past_their_reset() {
+        let s = settings(DisplayMode::Standard);
+        let later = NOW + 4 * 3600;
+        assert_eq!(bar_message(&state(), &s, later), "C~ … | X~ …");
     }
 
     #[test]

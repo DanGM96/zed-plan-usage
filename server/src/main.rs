@@ -8,6 +8,7 @@ mod cache;
 mod claude;
 mod codex;
 mod format;
+mod http;
 mod settings;
 mod usage;
 
@@ -142,6 +143,7 @@ struct Poller {
     settings: Settings,
     cache: Cache,
     claude_version: Option<String>,
+    codex_version: Option<String>,
     progress_ready: bool,
     progress_begun: bool,
     last_message: String,
@@ -154,6 +156,7 @@ impl Poller {
             settings,
             cache: Cache::new(Cache::default_dir()),
             claude_version: None,
+            codex_version: None,
             progress_ready: false,
             progress_begun: false,
             last_message: String::new(),
@@ -191,6 +194,7 @@ impl Poller {
         let settings = self.settings.clone();
         let interval = settings.refresh_interval_seconds as i64;
         let claude_version = &mut self.claude_version;
+        let codex_version = &mut self.codex_version;
 
         let result = self.cache.with_lock(|state| {
             for provider in Provider::ALL {
@@ -209,31 +213,31 @@ impl Poller {
                 if !entry.needs_fetch(&source, interval, now) {
                     continue;
                 }
-                // Codex: check the live account every `live_check_minutes`
-                // and read the session logs in between.
-                let live_secs = settings.codex.live_check_minutes as i64 * 60;
-                let codex_live_due = entry.source != source
-                    || entry.live_checked_at.is_none_or(|at| now - at >= live_secs);
-                let (fetched, how) = match provider {
+                let app_server_allowed = entry.source != source
+                    || entry
+                        .app_server_at
+                        .is_none_or(|at| now - at >= codex::APP_SERVER_MIN_INTERVAL_SECS);
+                let (fetched, started_app_server) = match provider {
                     Provider::Claude => {
                         let version = claude_version.get_or_insert_with(claude::cli_version);
-                        (claude::fetch(&settings.claude, version), "fetched")
+                        (claude::fetch(&settings.claude, version), false)
                     }
-                    Provider::Codex if codex_live_due => (codex::fetch(&settings.codex), "fetched"),
-                    Provider::Codex => (
-                        codex::update_from_logs(&settings.codex, entry.usage.as_ref()),
-                        "read logs for",
-                    ),
+                    Provider::Codex => {
+                        let version =
+                            codex_version.get_or_insert_with(|| codex::cli_version(&settings.codex.binary));
+                        let fetched =
+                            codex::fetch(&settings.codex, version, entry.usage.as_ref(), app_server_allowed);
+                        (fetched.result, fetched.started_app_server)
+                    }
                 };
+                let via = if started_app_server { " via codex app-server" } else { "" };
                 match &fetched {
-                    // Log reads happen every interval; only log live fetches.
-                    Ok(_) if how == "fetched" => log(&format!("fetched {} usage", provider.name())),
-                    Ok(_) => {}
-                    Err(err) => log(&format!("{} {how}: {err:?}", provider.name())),
+                    Ok(_) => log(&format!("fetched {} usage{via}", provider.name())),
+                    Err(err) => log(&format!("{} fetch{via}: {err:?}", provider.name())),
                 }
                 entry.record(&source, fetched, now_secs());
-                if provider == Provider::Codex && codex_live_due {
-                    entry.live_checked_at = Some(now);
+                if started_app_server {
+                    entry.app_server_at = Some(now);
                 }
             }
             let alerts = format::collect_alerts(state, &settings, now);

@@ -5,8 +5,6 @@
 //! rotates the refresh token and could sign Claude Code out.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::time::Duration;
 
 use serde_json::Value;
 
@@ -18,9 +16,6 @@ const OAUTH_BETA: &str = "oauth-2025-04-20";
 /// Used when `claude --version` fails. Requests without a Claude Code user
 /// agent land in a low-limit bucket and hit 429s.
 const FALLBACK_CLI_VERSION: &str = "2.1.352";
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
-const DEFAULT_BACKOFF_SECS: i64 = 5 * 60;
-const MAX_BACKOFF_SECS: i64 = 60 * 60;
 const TOKEN_EXPIRED: &str = "token expired, run claude to renew it";
 
 pub fn credentials_path(settings: &ClaudeSettings) -> PathBuf {
@@ -33,17 +28,7 @@ pub fn credentials_path(settings: &ClaudeSettings) -> PathBuf {
 
 /// Version string for the User-Agent, from `claude --version`.
 pub fn cli_version() -> String {
-    Command::new("claude")
-        .arg("--version")
-        .output()
-        .ok()
-        .filter(|out| out.status.success())
-        .and_then(|out| {
-            let text = String::from_utf8_lossy(&out.stdout).into_owned();
-            text.split_whitespace().next().map(str::to_owned)
-        })
-        .filter(|v| v.chars().next().is_some_and(|c| c.is_ascii_digit()))
-        .unwrap_or_else(|| FALLBACK_CLI_VERSION.to_owned())
+    crate::http::cli_version("claude").unwrap_or_else(|| FALLBACK_CLI_VERSION.to_owned())
 }
 
 struct Credentials {
@@ -90,12 +75,7 @@ pub fn fetch(settings: &ClaudeSettings, cli_version: &str) -> Result<Usage, Fetc
         return Err(FetchError::Failed(TOKEN_EXPIRED.into()));
     }
 
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(REQUEST_TIMEOUT))
-        .http_status_as_error(false)
-        .build()
-        .into();
-    let mut response = agent
+    let mut response = crate::http::agent()
         .get(USAGE_URL)
         .header("Authorization", &format!("Bearer {}", creds.access_token))
         .header("anthropic-beta", OAUTH_BETA)
@@ -107,17 +87,7 @@ pub fn fetch(settings: &ClaudeSettings, cli_version: &str) -> Result<Usage, Fetc
     match response.status().as_u16() {
         200..=299 => {}
         401 | 403 => return Err(FetchError::Failed(TOKEN_EXPIRED.into())),
-        429 => {
-            let retry_after_secs = response
-                .headers()
-                .get("retry-after")
-                .and_then(|v| v.to_str().ok())
-                .and_then(|v| v.trim().parse::<i64>().ok())
-                .filter(|secs| *secs > 0)
-                .unwrap_or(DEFAULT_BACKOFF_SECS)
-                .min(MAX_BACKOFF_SECS);
-            return Err(FetchError::RateLimited { retry_after_secs });
-        }
+        429 => return Err(crate::http::rate_limited(&response)),
         status => return Err(FetchError::Failed(format!("usage API returned HTTP {status}"))),
     }
 

@@ -1,0 +1,63 @@
+name: Bug report
+description: The indicator shows an error, wrong numbers, or nothing at all.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        [Troubleshooting](https://github.com/DanGM96/zed-plan-usage/blob/main/docs/troubleshooting.md) covers setups that have no plan usage to show, and how to start the indicator again after reinstalling.
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Linux
+        - macOS
+        - Windows
+        - Other
+    validations:
+      required: true
+
+  - type: dropdown
+    id: provider
+    attributes:
+      label: Provider
+      options:
+        - Claude
+        - Codex
+        - Both
+        - Neither, or not sure
+    validations:
+      required: true
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What the indicator shows, what hovering it shows, and what you expected.
+    validations:
+      required: true
+
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: |
+        Set `"log_level": "debug"` in the settings, wait for the problem to happen again, then attach `server.log`. Hovering an error in the indicator shows where it is. Otherwise:
+
+        - Linux: `~/.local/state/zed-plan-usage/` (or `$XDG_STATE_HOME/zed-plan-usage/`)
+        - macOS: `~/Library/Logs/zed-plan-usage/`
+        - Windows: `%LOCALAPPDATA%\zed-plan-usage\logs\`
+
+        Also attach `server.log.1` if the problem started earlier, and any `unparsed-*-response.json` in the same directory. Drag the files into this box or paste the relevant lines.
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy
+      options:
+        - label: I read the log and replaced anything I want to keep private. It has no tokens, but it can include my user name in file paths, project names, and error text from the Claude and Codex CLIs.
+          required: true

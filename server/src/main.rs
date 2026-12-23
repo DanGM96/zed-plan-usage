@@ -250,8 +250,18 @@ impl Poller {
                     Err(err) => format!("{err:?}{via} in {} ms", fetch_started.elapsed().as_millis()),
                 };
                 let before = entry.status();
+                let slowdown_before = entry.slowdown;
                 entry.record(source, fetched.result, now_secs());
                 let after = entry.status();
+                if entry.slowdown != slowdown_before {
+                    let interval = provider.refresh_interval(&settings);
+                    logging::info(&format!(
+                        "{}: {} rate limits; fetching every {}s instead of {interval}s",
+                        provider.name(),
+                        if entry.slowdown > slowdown_before { "more" } else { "fewer" },
+                        entry.effective_interval(interval),
+                    ));
+                }
                 // Log every fetch at debug, but only changes at info, so the
                 // log stays readable over days.
                 if before != after || fetched.started_helper {

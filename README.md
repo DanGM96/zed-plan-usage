@@ -159,7 +159,7 @@ shown are the defaults. Changes apply without restarting Zed.
 
 | Setting | Meaning |
 | --- | --- |
-| `refresh_interval_seconds` | How often each provider is fetched. The minimum is 30. |
+| `refresh_interval_seconds` | How often each provider is fetched. The minimum is 30. When a provider keeps answering HTTP 429, the server doubles its interval each time, up to 16 times or 30 minutes, and undoes one doubling for each hour without a 429. |
 | `<provider>.enabled` | Show this provider. Providers that aren't installed or signed in hide themselves anyway. |
 | `<provider>.refresh_interval_seconds` | Fetch this provider at its own interval instead. `null` uses the global one. |
 | `display_mode` | `compact` shows the shortest window per provider. `standard` shows every main window. `full` adds the plan, reset countdowns, and per-model weekly limits. |

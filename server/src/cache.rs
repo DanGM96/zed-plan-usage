@@ -43,7 +43,21 @@ pub struct Entry {
     /// that happens.
     #[serde(default)]
     pub helper_at: Option<i64>,
+    /// How many times the refresh interval has been doubled because the
+    /// provider kept answering HTTP 429.
+    #[serde(default)]
+    pub slowdown: u32,
+    /// The last HTTP 429, or the last time `slowdown` stepped down.
+    #[serde(default)]
+    pub rate_limited_at: Option<i64>,
 }
+
+/// At most 2^4 = 16 times the configured interval...
+const MAX_SLOWDOWN: u32 = 4;
+/// ...and no slower than this, unless the configured interval already is.
+const MAX_SLOWED_INTERVAL_SECS: i64 = 30 * 60;
+/// One doubling is undone after this long without a 429.
+const SLOWDOWN_RECOVERY_SECS: i64 = 60 * 60;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct AlertRecord {
@@ -70,6 +84,14 @@ impl Entry {
         }
     }
 
+    /// The configured interval, doubled once for each step of `slowdown`.
+    pub fn effective_interval(&self, interval_secs: i64) -> i64 {
+        if self.slowdown == 0 {
+            return interval_secs;
+        }
+        (interval_secs << self.slowdown.min(MAX_SLOWDOWN)).min(MAX_SLOWED_INTERVAL_SECS.max(interval_secs))
+    }
+
     pub fn needs_fetch(&self, source: &str, interval_secs: i64, now: i64) -> bool {
         if self.source != source {
             return true;
@@ -77,7 +99,8 @@ impl Entry {
         if self.backoff_until.is_some_and(|until| now < until) {
             return false;
         }
-        self.attempted_at.is_none_or(|at| now - at >= interval_secs)
+        self.attempted_at
+            .is_none_or(|at| now - at >= self.effective_interval(interval_secs))
     }
 
     pub fn record(&mut self, source: &str, result: Result<Usage, FetchError>, now: i64) {
@@ -95,6 +118,10 @@ impl Entry {
                 self.error = None;
                 self.absent = false;
                 self.backoff_until = None;
+                if self.slowdown > 0 && self.rate_limited_at.is_none_or(|at| now - at >= SLOWDOWN_RECOVERY_SECS) {
+                    self.slowdown -= 1;
+                    self.rate_limited_at = Some(now);
+                }
             }
             Err(FetchError::Absent) => {
                 self.usage = None;
@@ -104,6 +131,8 @@ impl Entry {
             Err(FetchError::RateLimited { retry_after_secs }) => {
                 self.backoff_until = Some(now + retry_after_secs);
                 self.error = Some("rate limited (HTTP 429)".into());
+                self.slowdown = (self.slowdown + 1).min(MAX_SLOWDOWN);
+                self.rate_limited_at = Some(now);
             }
             Err(FetchError::Failed(message)) => {
                 self.error = Some(message);
@@ -211,6 +240,37 @@ mod tests {
         assert_eq!(entry.status(), "backing off: rate limited (HTTP 429)");
         entry.record("a", Err(FetchError::Absent), 1180);
         assert_eq!(entry.status(), "not in use");
+    }
+
+    #[test]
+    fn repeated_rate_limits_slow_fetching_down() {
+        let mut entry = Entry::default();
+        let limited = || Err(FetchError::RateLimited { retry_after_secs: 60 });
+        entry.record("a", Ok(Usage::default()), 0);
+        assert_eq!(entry.effective_interval(60), 60);
+
+        entry.record("a", limited(), 100);
+        entry.record("a", limited(), 300);
+        assert_eq!(entry.effective_interval(60), 240);
+        assert!(!entry.needs_fetch("a", 60, 300 + 200));
+        assert!(entry.needs_fetch("a", 60, 300 + 240));
+
+        for t in 0..10 {
+            entry.record("a", limited(), 400 + t);
+        }
+        assert_eq!(entry.effective_interval(60), 960, "16x at most");
+        assert_eq!(entry.effective_interval(600), 1800, "capped at 30 minutes");
+        assert_eq!(entry.effective_interval(3600), 3600, "never faster than configured");
+
+        // Successes within the hour don't speed up; each hour without a 429 undoes one step.
+        entry.record("a", Ok(Usage::default()), 1000);
+        assert_eq!(entry.slowdown, 4);
+        entry.record("a", Ok(Usage::default()), 409 + 3600);
+        assert_eq!(entry.slowdown, 3);
+        entry.record("a", Ok(Usage::default()), 409 + 3600 + 60);
+        assert_eq!(entry.slowdown, 3);
+        entry.record("a", Ok(Usage::default()), 409 + 7200);
+        assert_eq!(entry.slowdown, 2);
     }
 
     #[test]

@@ -102,7 +102,7 @@ fn provider_segment(provider: &dyn UsageProvider, entry: Option<&Entry>, setting
             .join(" ")
     };
 
-    let stale = is_stale(entry, provider.refresh_interval(settings), now);
+    let stale = is_stale(entry, entry.effective_interval(provider.refresh_interval(settings)), now);
     if full {
         let mut text = format!("{} ", provider.name());
         if let Some(plan) = &usage.plan {

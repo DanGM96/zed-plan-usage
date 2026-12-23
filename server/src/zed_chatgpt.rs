@@ -12,10 +12,6 @@
 //! are skipped: unlocking one would show a password prompt from a background
 //! process.
 
-use std::collections::HashMap;
-
-use secret_service::EncryptionType;
-use secret_service::blocking::SecretService;
 use serde::Deserialize;
 
 const ZED_CREDENTIALS_URL: &str = "https://chatgpt.com/backend-api/codex";
@@ -44,7 +40,13 @@ pub enum ReadError {
     Failed(String),
 }
 
+#[cfg(all(unix, not(target_vendor = "apple")))]
 pub fn read_token() -> Result<ZedToken, ReadError> {
+    use std::collections::HashMap;
+
+    use secret_service::EncryptionType;
+    use secret_service::blocking::SecretService;
+
     let service = SecretService::connect(EncryptionType::Dh)
         // No Secret Service on this machine: nothing Zed could have stored.
         .map_err(|_| ReadError::NotSignedIn)?;
@@ -64,6 +66,12 @@ pub fn read_token() -> Result<ZedToken, ReadError> {
         .get_secret()
         .map_err(|err| ReadError::Failed(format!("can't read the keyring item: {err}")))?;
     parse_secret(&secret)
+}
+
+/// Not read on this OS yet.
+#[cfg(not(all(unix, not(target_vendor = "apple"))))]
+pub fn read_token() -> Result<ZedToken, ReadError> {
+    Err(ReadError::NotSignedIn)
 }
 
 fn parse_secret(secret: &[u8]) -> Result<ZedToken, ReadError> {

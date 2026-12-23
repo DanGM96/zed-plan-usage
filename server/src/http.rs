@@ -1,6 +1,9 @@
 //! HTTP helpers shared by the Claude and Codex usage requests.
 
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
+
+use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
 use crate::usage::FetchError;
 
@@ -9,12 +12,29 @@ const DEFAULT_BACKOFF_SECS: i64 = 5 * 60;
 const MAX_BACKOFF_SECS: i64 = 60 * 60;
 
 /// An agent that returns HTTP error statuses as responses instead of errors.
+/// Proxies come from the usual `HTTPS_PROXY`/`ALL_PROXY` variables.
 pub fn agent() -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .timeout_global(Some(REQUEST_TIMEOUT))
-        .http_status_as_error(false)
-        .build()
-        .into()
+    static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+    AGENT
+        .get_or_init(|| {
+            // rustls marks ring as deprecated because it lacks post-quantum
+            // key exchange. That doesn't matter for reading usage numbers,
+            // and ring builds for every target Zed runs on.
+            #[allow(deprecated)]
+            let crypto = rustls::crypto::ring::default_provider();
+            let tls = TlsConfig::builder()
+                .provider(TlsProvider::Rustls)
+                .root_certs(RootCerts::PlatformVerifier)
+                .unversioned_rustls_crypto_provider(Arc::new(crypto))
+                .build();
+            ureq::Agent::config_builder()
+                .timeout_global(Some(REQUEST_TIMEOUT))
+                .http_status_as_error(false)
+                .tls_config(tls)
+                .build()
+                .into()
+        })
+        .clone()
 }
 
 /// The error for an HTTP 429, honouring `Retry-After` (in seconds) up to an hour.

@@ -1,0 +1,19 @@
+id = "plan-usage"
+name = "Plan Usage"
+description = "Shows Claude and Codex plan usage (5-hour and weekly limits) in the status bar."
+version = "0.1.0"
+schema_version = 1
+
+# Zed has no wildcard for languages. The indicator appears while a file in one
+# of these languages is open. Names Zed doesn't know are ignored.
+[language_servers.plan-usage]
+name = "Plan Usage"
+languages = [
+  "Astro", "C", "C#", "C++", "CMake", "CSS", "CSV", "Dart", "Diff",
+  "Dockerfile", "Elixir", "Erlang", "Fish", "Git Commit", "Go", "Go Mod",
+  "GraphQL", "Haskell", "HTML", "INI", "Java", "JavaScript", "JSON", "JSONC",
+  "Kotlin", "LOG", "Lua", "Make", "Markdown", "Nix", "OCaml", "Perl", "PHP",
+  "Plain Text", "Proto", "Python", "R", "Ruby", "Rust", "Scala", "Shell Script",
+  "SQL", "Svelte", "Swift", "Terraform", "TOML", "TSX", "TypeScript", "Vue.js",
+  "XML", "YAML", "Zig",
+]

@@ -1,0 +1,12 @@
+{
+  "five_hour": {"utilization": 81.0, "resets_at": "2026-12-21T10:20:00+00:00"},
+  "seven_day": {"utilization": 40.0, "resets_at": "2026-12-27T20:00:00+00:00"},
+  "seven_day_opus": {"utilization": 55.0, "resets_at": "2026-12-27T20:00:00+00:00"},
+  "seven_day_sonnet": null,
+  "extra_usage": {"is_enabled": true, "utilization": 12.5},
+  "limits": [
+    {"kind": "session", "percent": 81, "resets_at": "2026-12-21T10:20:00+00:00", "scope": null},
+    {"kind": "weekly_scoped", "percent": 42, "percent_precise": 41.5, "resets_at": "2026-12-27T20:00:00+00:00", "scope": {"model": {"display_name": "Sonnet 4.5"}}},
+    {"kind": "weekly_scoped", "percent": 55, "resets_at": "2026-12-27T20:00:00+00:00", "scope": {"model": {"display_name": "Opus"}}}
+  ]
+}

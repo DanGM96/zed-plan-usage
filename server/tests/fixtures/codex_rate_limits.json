@@ -1,0 +1,23 @@
+{
+  "ordinaryUsageAllowed": true,
+  "rateLimits": {
+    "limitId": "codex", "limitName": null,
+    "primary": {"usedPercent": 22, "windowDurationMins": 10080, "resetsAt": 1798327254},
+    "secondary": null,
+    "planType": "prolite"
+  },
+  "rateLimitsByLimitId": {
+    "codex": {
+      "limitId": "codex", "limitName": null,
+      "primary": {"usedPercent": 22, "windowDurationMins": 10080, "resetsAt": 1798327254},
+      "secondary": null,
+      "planType": "prolite"
+    },
+    "codex_other": {
+      "limitId": "codex_other", "limitName": "GPT-5.5 Pro",
+      "primary": {"usedPercent": 10, "windowDurationMins": 300, "resetsAt": 1797850000},
+      "secondary": null,
+      "planType": "prolite"
+    }
+  }
+}

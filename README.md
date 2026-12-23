@@ -105,21 +105,24 @@ them, including in a Flatpak.
 
 ## Install
 
-1. Build and install the server (needs Rust):
+1. Clone this repository. In Zed, run `zed: install dev extension` and select
+   the `extension/` directory. Zed compiles it, which requires Rust installed
+   through rustup.
 
-   ```sh
-   cargo install --path server
-   ```
+2. Open any file in a supported language. The first time, the extension
+   downloads the server for your platform from the
+   [latest release](https://github.com/DanGM96/zed-plan-usage/releases/latest).
+   The indicator appears in the bottom bar after the first fetch.
 
-   This puts `zed-plan-usage-server` in `~/.cargo/bin`, which must be on the
-   `PATH` of the shell Zed uses. To use another location, set
-   `lsp.plan-usage.binary.path` in your Zed settings.
+Releases include servers for Linux (x86-64 and ARM64, statically linked),
+macOS (Intel and Apple silicon), and Windows (x86-64 and ARM64).
 
-2. In Zed, run `zed: install dev extension` and select the `extension/`
-   directory. Zed compiles it, which requires Rust installed through rustup.
+The extension uses the first server it finds:
 
-3. Open any file in a supported language. The indicator appears in the bottom
-   bar after the first fetch.
+1. `lsp.plan-usage.binary.path` in your Zed settings
+2. `zed-plan-usage-server` on the `PATH` of the shell Zed uses, e.g. after
+   `cargo install --path server`
+3. the download from the latest release, which it keeps for offline use
 
 ## Settings
 
@@ -232,3 +235,9 @@ cargo clippy --all-targets
 Tests use the sample responses in `server/tests/fixtures/`. After changing the
 server, run `cargo install --path server` again and restart the language server
 in Zed with `editor: restart language server`.
+
+CI runs the tests on Linux, macOS, and Windows, on x86-64 and ARM64. To
+publish a release, push a tag such as `v0.2.0`. The release workflow builds
+the server for each platform and attaches the archives to a GitHub release,
+where the extension finds them. Running the workflow by hand builds the
+archives without publishing them.

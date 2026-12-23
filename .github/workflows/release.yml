@@ -1,0 +1,68 @@
+# Builds the server for every platform Zed runs on. Pushing a v* tag
+# publishes a GitHub release, which the extension downloads from. Running it
+# by hand only builds the archives and keeps them as workflow artifacts.
+name: Release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+env:
+  CARGO_TERM_COLOR: never
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-latest }
+          - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm }
+          - { target: x86_64-apple-darwin, os: macos-latest }
+          - { target: aarch64-apple-darwin, os: macos-latest }
+          - { target: x86_64-pc-windows-msvc, os: windows-latest }
+          - { target: aarch64-pc-windows-msvc, os: windows-11-arm }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: server
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust if the image lacks it
+        run: command -v cargo || { curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal; echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"; }
+      - if: contains(matrix.target, 'musl')
+        run: sudo apt-get update -q && sudo apt-get install -y -q musl-tools
+      - run: rustup target add ${{ matrix.target }}
+      - run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Package
+        run: |
+          set -euo pipefail
+          name=zed-plan-usage-server
+          dir=target/${{ matrix.target }}/release
+          mkdir -p ../dist
+          if [[ "${{ matrix.target }}" == *windows* ]]; then
+            pwsh -NoProfile -Command "Compress-Archive -Path '$dir/$name.exe' -DestinationPath '../dist/$name-${{ matrix.target }}.zip'"
+          else
+            tar -C "$dir" -czf "../dist/$name-${{ matrix.target }}.tar.gz" "$name"
+          fi
+          ls -l ../dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - run: ls -l dist
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes

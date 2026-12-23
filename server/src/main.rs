@@ -63,8 +63,10 @@ fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     logging::set_level(settings.log_level);
     let client = &init_params["clientInfo"];
     logging::info(&format!(
-        "started v{} for {} {} in {}; {}; cache {}, log {}",
+        "started v{} ({} {}) for {} {} in {}; {}; cache {}, log {}",
         env!("CARGO_PKG_VERSION"),
+        std::env::consts::OS,
+        std::env::consts::ARCH,
         client["name"].as_str().unwrap_or("unknown client"),
         client["version"].as_str().unwrap_or(""),
         init_params["rootUri"].as_str().unwrap_or("no project"),

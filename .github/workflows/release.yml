@@ -13,13 +13,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # One macOS job builds both Apple targets. GitHub's macOS arm64
+        # runners are often too scarce to pick up a second job.
         include:
-          - { target: x86_64-unknown-linux-musl, os: ubuntu-latest }
-          - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm }
-          - { target: x86_64-apple-darwin, os: macos-latest }
-          - { target: aarch64-apple-darwin, os: macos-latest }
-          - { target: x86_64-pc-windows-msvc, os: windows-latest }
-          - { target: aarch64-pc-windows-msvc, os: windows-11-arm }
+          - { name: linux-x86_64, targets: x86_64-unknown-linux-musl, os: ubuntu-latest }
+          - { name: linux-aarch64, targets: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm }
+          - { name: macos, targets: aarch64-apple-darwin x86_64-apple-darwin, os: macos-latest }
+          - { name: windows-x86_64, targets: x86_64-pc-windows-msvc, os: windows-latest }
+          - { name: windows-aarch64, targets: aarch64-pc-windows-msvc, os: windows-11-arm }
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -29,25 +30,27 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install Rust if the image lacks it
         run: command -v cargo || { curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal; echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"; }
-      - if: contains(matrix.target, 'musl')
+      - if: contains(matrix.targets, 'musl')
         run: sudo apt-get update -q && sudo apt-get install -y -q musl-tools
-      - run: rustup target add ${{ matrix.target }}
-      - run: cargo build --release --locked --target ${{ matrix.target }}
-      - name: Package
+      - name: Build and package
         run: |
           set -euo pipefail
           name=zed-plan-usage-server
-          dir=target/${{ matrix.target }}/release
           mkdir -p ../dist
-          if [[ "${{ matrix.target }}" == *windows* ]]; then
-            pwsh -NoProfile -Command "Compress-Archive -Path '$dir/$name.exe' -DestinationPath '../dist/$name-${{ matrix.target }}.zip'"
-          else
-            tar -C "$dir" -czf "../dist/$name-${{ matrix.target }}.tar.gz" "$name"
-          fi
+          for target in ${{ matrix.targets }}; do
+            rustup target add "$target"
+            cargo build --release --locked --target "$target"
+            dir=target/$target/release
+            if [[ "$target" == *windows* ]]; then
+              pwsh -NoProfile -Command "Compress-Archive -Path '$dir/$name.exe' -DestinationPath '../dist/$name-$target.zip'"
+            else
+              tar -C "$dir" -czf "../dist/$name-$target.tar.gz" "$name"
+            fi
+          done
           ls -l ../dist
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.target }}
+          name: ${{ matrix.name }}
           path: dist/*
           if-no-files-found: error
 

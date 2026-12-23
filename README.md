@@ -145,7 +145,8 @@ shown are the defaults. Changes apply without restarting Zed.
         "refresh_interval_seconds": null,
         "label": "",
         "credentials_path": "",
-        "binary": ""
+        "binary": "",
+        "renew": true
       },
       "codex": {
         "enabled": true,
@@ -153,7 +154,8 @@ shown are the defaults. Changes apply without restarting Zed.
         "label": "",
         "binary": "",
         "sessions_path": "",
-        "use_zed_sign_in": true
+        "use_zed_sign_in": true,
+        "use_app_server": true
       }
     }
   }
@@ -175,6 +177,8 @@ shown are the defaults. Changes apply without restarting Zed.
 | `claude.binary` | Claude Code command, used for its version and to renew the token. Empty means automatic, see [Which CLIs and credentials](#which-clis-and-credentials). |
 | `codex.binary` | Codex command, used for its version and to start `codex app-server` when the token needs renewing. Empty means automatic. |
 | `codex.use_zed_sign_in` | Use Zed's ChatGPT sign-in when the Codex CLI's token is missing or unusable. On by default, except on macOS. |
+| `claude.renew` | Run `claude -p "/usage"` to renew an expired token. When off, an expired token shows as an error until Claude Code renews it on its own. |
+| `codex.use_app_server` | Start `codex app-server` when Codex's token is missing, expired, or kept where only Codex can read it (the macOS Keychain, or Codex's encrypted storage on Windows). When off, those cases fall back to the session logs. |
 | `codex.sessions_path` | Read Codex usage only from the logs in this directory, skipping the live account. |
 
 ## Reading the indicator

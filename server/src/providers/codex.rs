@@ -69,7 +69,7 @@ impl UsageProvider for Codex {
             return Fetched { result: Err(FetchError::Absent), started_helper: false };
         };
         let version = ctx.cli_version(&tool.binary, cli_version);
-        fetch(&settings.codex, tool, &version, ctx.previous, ctx.helper_allowed)
+        fetch(&settings.codex, tool, &version, ctx.previous, ctx.helper_allowed && settings.codex.use_app_server)
     }
 
     fn helper_note(&self) -> &'static str {
@@ -92,8 +92,8 @@ fn cli_version(binary: &str) -> String {
 }
 
 /// Fetches Codex usage. `current` is the last reading, used to decide whether
-/// a log record is newer. `app_server_allowed` is false while the app-server
-/// ran recently.
+/// a log record is newer. `app_server_allowed` is false when
+/// `use_app_server` is off or the app-server ran recently.
 fn fetch(
     settings: &CodexSettings,
     tool: &Tool,
@@ -160,7 +160,7 @@ fn fetch_with_cli(
 
     if let DirectError::Auth { message, renew } = direct_err {
         if !app_server_allowed {
-            crate::logging::debug(&format!("Codex: {message}; app-server ran recently, trying the session logs"));
+            crate::logging::debug(&format!("Codex: {message}; app-server not allowed (ran recently, or use_app_server is off), trying the session logs"));
             return done(fall_back_to_logs(settings, tool, current, message));
         }
         crate::logging::info(&format!(

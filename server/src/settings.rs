@@ -53,7 +53,7 @@ impl Default for ProviderSettings {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct ClaudeSettings {
     #[serde(flatten)]
@@ -62,6 +62,8 @@ pub struct ClaudeSettings {
     /// Claude Code command, used for its version and to renew the token.
     /// Empty: `CLAUDE_CODE_EXECUTABLE`, then `claude`.
     pub binary: String,
+    /// Run `claude -p "/usage"` to renew an expired token.
+    pub renew: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -75,6 +77,8 @@ pub struct CodexSettings {
     /// Fall back to the token from Zed's own ChatGPT sign-in. Off by default
     /// on macOS, where reading it shows a Keychain prompt.
     pub use_zed_sign_in: bool,
+    /// Start `codex app-server` when Codex's token can't be used directly.
+    pub use_app_server: bool,
 }
 
 impl Default for Settings {
@@ -93,6 +97,17 @@ impl Default for Settings {
     }
 }
 
+impl Default for ClaudeSettings {
+    fn default() -> Self {
+        ClaudeSettings {
+            common: ProviderSettings::default(),
+            credentials_path: String::new(),
+            binary: String::new(),
+            renew: true,
+        }
+    }
+}
+
 impl Default for CodexSettings {
     fn default() -> Self {
         CodexSettings {
@@ -101,6 +116,7 @@ impl Default for CodexSettings {
             sessions_path: String::new(),
             // On macOS, reading Zed's Keychain item shows a prompt.
             use_zed_sign_in: !cfg!(target_os = "macos"),
+            use_app_server: true,
         }
     }
 }
@@ -165,6 +181,7 @@ mod tests {
         })));
         assert_eq!(s.display_mode, DisplayMode::Full);
         assert!(!s.codex.common.enabled);
+        assert!(s.claude.renew && s.codex.use_app_server);
         assert_eq!(s.codex.binary, "");
         assert_eq!(s.refresh_interval_seconds, 60);
     }

@@ -63,7 +63,7 @@ impl UsageProvider for Claude {
             return Fetched { result: Err(FetchError::Absent), started_helper: false };
         };
         let version = ctx.cli_version(&tool.binary, cli_version);
-        fetch(&settings.claude, tool, &version, ctx.helper_allowed)
+        fetch(&settings.claude, tool, &version, ctx.helper_allowed && settings.claude.renew)
     }
 
     fn helper_note(&self) -> &'static str {
@@ -247,9 +247,9 @@ fn request_usage(creds: &Credentials, cli_version: &str) -> Result<Usage, Reques
     })
 }
 
-/// Fetches Claude usage. `renew_allowed` is false while a renewal ran
-/// recently, so a sign-in that can't be renewed doesn't run `claude` every
-/// refresh.
+/// Fetches Claude usage. `renew_allowed` is false when the `renew` setting
+/// is off, or while a renewal ran recently, so a sign-in that can't be
+/// renewed doesn't run `claude` every refresh.
 fn fetch(settings: &ClaudeSettings, tool: &Tool, cli_version: &str, renew_allowed: bool) -> Fetched {
     let source = credential_source(settings, tool);
     let done = |result| Fetched { result, started_helper: false };

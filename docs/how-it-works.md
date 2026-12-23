@@ -39,7 +39,8 @@ that you need to run `claude auth login`.
 The server calls ChatGPT's usage endpoint (`/wham/usage`), the same request
 Codex makes, with the token Codex stores in `~/.codex/auth.json` (or
 `$CODEX_HOME/auth.json`). It honours `chatgpt_base_url` in Codex's
-`config.toml`.
+`config.toml`, but only sends the token over HTTPS or to a proxy on the same
+machine.
 
 When Codex's `cli_auth_credentials_store` is `keyring` or `auto`, the token
 isn't in `auth.json`. On Linux the server reads it from Secret Service. On
@@ -57,7 +58,8 @@ falls back to the newest `rate_limits` record that Codex writes to
 Zed's ChatGPT Subscription provider keeps its own token in the system
 credential store. It's the same account Codex uses, so with
 `codex.use_zed_sign_in` on, the server reads Zed's token when the Codex CLI's
-token is missing or unusable, and makes the same request. People who only
+token is missing or unusable, and makes the same request. That request always
+goes to `chatgpt.com`, whatever `chatgpt_base_url` says. People who only
 sign in through Zed then get Codex usage without installing the Codex CLI.
 The setting is off by default because the token belongs to Zed. Zed renews it
 whenever it uses ChatGPT.

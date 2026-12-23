@@ -1,18 +1,18 @@
 //! The token from Zed's own ChatGPT sign-in (the "ChatGPT Subscription"
 //! provider), for people who use it without the Codex CLI.
 //!
-//! Zed keeps it in the system keyring through the Secret Service API, under
-//! the attributes `url = https://chatgpt.com/backend-api/codex` and
-//! `username = Bearer`. The secret is JSON with `access_token`,
-//! `refresh_token`, `expires_at_ms`, and `account_id`. It's the same ChatGPT
-//! account login Codex uses, so the same usage request works with it.
+//! Zed keeps it in the system credential store under the URL
+//! `https://chatgpt.com/backend-api/codex` and the username `Bearer`. The
+//! secret is JSON with `access_token`, `refresh_token`, `expires_at_ms`, and
+//! `account_id`. It's the same ChatGPT account login Codex uses, so the same
+//! usage request works with it.
 //!
 //! The server only reads this token. Zed renews it when it uses ChatGPT, and
-//! renewing it here would rotate the refresh token Zed holds. Locked keyrings
-//! are skipped: unlocking one would show a password prompt from a background
-//! process.
+//! renewing it here would rotate the refresh token Zed holds.
 
 use serde::Deserialize;
+
+use crate::keyring::Lookup;
 
 const ZED_CREDENTIALS_URL: &str = "https://chatgpt.com/backend-api/codex";
 const ZED_CREDENTIALS_USERNAME: &str = "Bearer";
@@ -33,45 +33,54 @@ impl ZedToken {
 /// Why no token could be read.
 #[derive(Debug)]
 pub enum ReadError {
-    /// Zed isn't signed in to ChatGPT, or there's no keyring.
+    /// Zed isn't signed in to ChatGPT, or there's no credential store.
     NotSignedIn,
     /// The item exists but the keyring is locked.
     Locked,
     Failed(String),
 }
 
-#[cfg(all(unix, not(target_vendor = "apple")))]
+/// Reads Zed's token from where GPUI stores credentials on this OS.
 pub fn read_token() -> Result<ZedToken, ReadError> {
-    use std::collections::HashMap;
-
-    use secret_service::EncryptionType;
-    use secret_service::blocking::SecretService;
-
-    let service = SecretService::connect(EncryptionType::Dh)
-        // No Secret Service on this machine: nothing Zed could have stored.
-        .map_err(|_| ReadError::NotSignedIn)?;
-    let attributes = HashMap::from([("url", ZED_CREDENTIALS_URL)]);
-    let found = service
-        .search_items(attributes)
-        .map_err(|err| ReadError::Failed(format!("keyring search failed: {err}")))?;
-
-    let item = found.unlocked.into_iter().find(|item| {
-        item.get_attributes()
-            .is_ok_and(|attrs| attrs.get("username").is_none_or(|u| u == ZED_CREDENTIALS_USERNAME))
-    });
-    let Some(item) = item else {
-        return Err(if found.locked.is_empty() { ReadError::NotSignedIn } else { ReadError::Locked });
-    };
-    let secret = item
-        .get_secret()
-        .map_err(|err| ReadError::Failed(format!("can't read the keyring item: {err}")))?;
-    parse_secret(&secret)
+    match lookup() {
+        Lookup::Found(secret) => parse_secret(&secret),
+        Lookup::NotFound => Err(ReadError::NotSignedIn),
+        Lookup::Locked => Err(ReadError::Locked),
+        Lookup::Failed(msg) => Err(ReadError::Failed(msg)),
+    }
 }
 
-/// Not read on this OS yet.
-#[cfg(not(all(unix, not(target_vendor = "apple"))))]
-pub fn read_token() -> Result<ZedToken, ReadError> {
-    Err(ReadError::NotSignedIn)
+/// Secret Service: an item with `url` and `username` attributes.
+#[cfg(all(unix, not(target_vendor = "apple")))]
+fn lookup() -> Lookup {
+    crate::keyring::find(&[("url", ZED_CREDENTIALS_URL)], |attrs| {
+        attrs.get("username").is_none_or(|u| u == ZED_CREDENTIALS_USERNAME)
+    })
+}
+
+/// Credential Manager: a generic credential named `zed:url=<url>` whose blob
+/// is the JSON's bytes.
+#[cfg(windows)]
+fn lookup() -> Lookup {
+    crate::keyring::read_generic(&format!("zed:url={ZED_CREDENTIALS_URL}"))
+}
+
+/// Keychain: an internet password with the URL as its server. Only Zed may
+/// read it without asking, so macOS shows a prompt; `use_zed_sign_in` is off
+/// by default there. After one failed or refused read, this process stops
+/// asking.
+#[cfg(target_os = "macos")]
+fn lookup() -> Lookup {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static REFUSED: AtomicBool = AtomicBool::new(false);
+    if REFUSED.load(Ordering::Relaxed) {
+        return Lookup::Failed("Keychain access to Zed's ChatGPT sign-in was refused or failed earlier".into());
+    }
+    let lookup = crate::keyring::find_internet_password(ZED_CREDENTIALS_URL, ZED_CREDENTIALS_USERNAME);
+    if matches!(lookup, Lookup::Failed(_)) {
+        REFUSED.store(true, Ordering::Relaxed);
+    }
+    lookup
 }
 
 fn parse_secret(secret: &[u8]) -> Result<ZedToken, ReadError> {

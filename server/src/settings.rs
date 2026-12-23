@@ -46,7 +46,8 @@ pub struct CodexSettings {
     /// Codex command. Empty: `CODEX_PATH`, then `codex`.
     pub binary: String,
     pub sessions_path: String,
-    /// Fall back to the token from Zed's own ChatGPT sign-in.
+    /// Fall back to the token from Zed's own ChatGPT sign-in. Off by default
+    /// on macOS, where reading it shows a Keychain prompt.
     pub use_zed_sign_in: bool,
 }
 
@@ -81,7 +82,8 @@ impl Default for CodexSettings {
             enabled: true,
             binary: String::new(),
             sessions_path: String::new(),
-            use_zed_sign_in: true,
+            // On macOS, reading Zed's Keychain item shows a prompt.
+            use_zed_sign_in: !cfg!(target_os = "macos"),
         }
     }
 }

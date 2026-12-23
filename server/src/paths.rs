@@ -18,6 +18,17 @@ pub fn expand_home(path: &str) -> PathBuf {
     }
 }
 
+/// A path for showing to people, with the home directory shortened to `~`
+/// outside Windows.
+pub fn display(path: &Path) -> String {
+    if !cfg!(windows)
+        && let Ok(rest) = path.strip_prefix(home_dir())
+    {
+        return Path::new("~").join(rest).display().to_string();
+    }
+    path.display().to_string()
+}
+
 /// An absolute directory from an environment variable. Relative values are
 /// ignored, as the XDG spec requires.
 pub fn env_dir(var: &str) -> Option<PathBuf> {

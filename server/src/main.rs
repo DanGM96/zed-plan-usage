@@ -222,6 +222,10 @@ impl Poller {
             }
         }
         let versions = &mut self.versions;
+        // Shown with errors so people know where to look, unless logging is off.
+        let log_path = logging::log_path()
+            .filter(|_| logging::enabled(logging::Level::Error))
+            .map(|path| paths::display(&path));
 
         let result = self.cache.with_lock(|state| {
             for (provider, location) in &located {
@@ -279,14 +283,17 @@ impl Poller {
                 }
             }
             let alerts = format::collect_alerts(state, &settings, now);
-            (format::bar_message(state, &settings, now), alerts)
+            let mut message = format::bar_message(state, &settings, now);
+            message.extend(format::error_details(state, &settings, log_path.as_deref()));
+            (message, alerts)
         });
 
         let (message, alerts) = match result {
             Ok(result) => result,
             Err(err) => {
                 logging::error(&format!("cache error: {err}"));
-                (format!("cache error: {err}"), Vec::new())
+                let log = log_path.as_deref().map(|path| format!(" (log: {path})")).unwrap_or_default();
+                (format!("cache error: {err}{log}"), Vec::new())
             }
         };
 

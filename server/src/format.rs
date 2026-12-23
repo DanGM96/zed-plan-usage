@@ -169,6 +169,32 @@ pub fn bar_message(state: &State, settings: &Settings, now: i64) -> String {
     }
 }
 
+/// Text appended to the bar message when a provider has no reading because
+/// its fetches fail: the errors (unless `full` mode already shows them) and
+/// where the log is. It makes the message long enough for Zed to truncate it,
+/// and Zed only shows the hover with the full text on truncated messages.
+pub fn error_details(state: &State, settings: &Settings, log_path: Option<&str>) -> Option<String> {
+    let errors: Vec<String> = providers::ALL
+        .iter()
+        .filter(|p| p.enabled(settings))
+        .filter_map(|p| {
+            let entry = state.providers.get(p.id())?;
+            match (&entry.usage, &entry.error) {
+                (None, Some(err)) if !entry.absent => Some(format!("{}: {err}", p.name())),
+                _ => None,
+            }
+        })
+        .collect();
+    if errors.is_empty() {
+        return None;
+    }
+    let mut parts = if settings.display_mode == DisplayMode::Full { Vec::new() } else { errors };
+    if let Some(path) = log_path {
+        parts.push(format!("log: {path}"));
+    }
+    (!parts.is_empty()).then(|| format!(" ({})", parts.join("; ")))
+}
+
 pub struct Alert {
     pub level: u8,
     pub text: String,
@@ -322,6 +348,33 @@ mod tests {
             bar_message(&state, &settings(DisplayMode::Full), NOW),
             "C token expired | X …"
         );
+    }
+
+    #[test]
+    fn error_details_name_the_error_and_the_log() {
+        let log = Some("~/.local/state/zed-plan-usage/server.log");
+        let mut stale = state();
+        assert_eq!(error_details(&stale, &settings(DisplayMode::Standard), log), None);
+        // A reading that's merely stale keeps the bar short.
+        stale.providers.get_mut("claude").unwrap().record("", Err(FetchError::Failed("boom".into())), NOW);
+        assert_eq!(error_details(&stale, &settings(DisplayMode::Standard), log), None);
+
+        let mut state = State::default();
+        state
+            .providers
+            .entry("claude".to_owned())
+            .or_default()
+            .record("", Err(FetchError::Failed("token expired".into())), NOW);
+        assert_eq!(
+            error_details(&state, &settings(DisplayMode::Standard), log).as_deref(),
+            Some(" (Claude: token expired; log: ~/.local/state/zed-plan-usage/server.log)")
+        );
+        // `full` mode shows the error in the bar already.
+        assert_eq!(
+            error_details(&state, &settings(DisplayMode::Full), log).as_deref(),
+            Some(" (log: ~/.local/state/zed-plan-usage/server.log)")
+        );
+        assert_eq!(error_details(&state, &settings(DisplayMode::Full), None), None);
     }
 
     #[test]

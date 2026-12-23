@@ -70,8 +70,8 @@ apply without restarting Zed:
 - `~` after the provider letter means the data may be out of date. The last
   fetch failed, the data is old, or the Codex reading came from session logs
   because the usage request failed.
-- `C error` means Claude has no data yet and the last fetch failed. Switch to
-  `full` mode, or hover the indicator, to see the error.
+- `C error` means Claude has no data yet and the last fetch failed. Hover the
+  indicator to see the error and where the log is.
 - Zed truncates the status text after 50 bytes and shows the whole text on
   hover. `compact` and `standard` usually fit. `full` mode relies on the hover.
 

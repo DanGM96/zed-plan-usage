@@ -28,7 +28,7 @@ shown are the defaults. Changes apply without restarting Zed.
         "label": "",
         "binary": "",
         "sessions_path": "",
-        "use_zed_sign_in": true,
+        "use_zed_sign_in": false,
         "use_app_server": true
       }
     }
@@ -71,5 +71,5 @@ These go under `claude` or `codex`.
 | --- | --- |
 | `codex.binary` | Codex command, used for its version and to start `codex app-server` when the token needs renewing. Empty means automatic. |
 | `codex.sessions_path` | Read Codex usage only from the logs in this directory, skipping the live account. |
-| `codex.use_zed_sign_in` | Use Zed's ChatGPT sign-in when the Codex CLI's token is missing or unusable. On by default, except on macOS. |
+| `codex.use_zed_sign_in` | Use Zed's ChatGPT sign-in when the Codex CLI's token is missing or unusable. Turn it on if you sign in to ChatGPT only through Zed. See [Zed's ChatGPT sign-in](how-it-works.md#zeds-chatgpt-sign-in). |
 | `codex.use_app_server` | Start `codex app-server` when Codex's token is missing, expired, or kept where only Codex can read it (the macOS Keychain, or Codex's encrypted storage on Windows). When off, those cases fall back to the session logs. |

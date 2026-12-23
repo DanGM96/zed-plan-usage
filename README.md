@@ -13,8 +13,9 @@ the share used. The data sources match the VS Code extension
 
 Zed extensions can't add UI to the status bar, so the extension registers a
 small language server, and that server keeps one progress item open with the
-current usage. It reads the tokens that Claude Code, Codex, or Zed's ChatGPT
-sign-in already store, and never renews them itself.
+current usage. It reads the tokens that Claude Code and Codex already store
+(or, if you turn it on, Zed's own ChatGPT sign-in), and never renews them
+itself.
 [How it works](docs/how-it-works.md) covers the sources, credential stores,
 and CLIs in detail.
 

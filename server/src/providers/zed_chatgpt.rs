@@ -68,9 +68,8 @@ fn lookup() -> Lookup {
 }
 
 /// Keychain: an internet password with the URL as its server. Only Zed may
-/// read it without asking, so macOS shows a prompt; `use_zed_sign_in` is off
-/// by default there. After one failed or refused read, this process stops
-/// asking.
+/// read it without asking, so macOS shows a prompt. After one failed or
+/// refused read, this process stops asking.
 #[cfg(target_os = "macos")]
 fn lookup() -> Lookup {
     use std::sync::atomic::{AtomicBool, Ordering};

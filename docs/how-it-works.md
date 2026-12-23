@@ -55,18 +55,19 @@ falls back to the newest `rate_limits` record that Codex writes to
 ### Zed's ChatGPT sign-in
 
 Zed's ChatGPT Subscription provider keeps its own token in the system
-credential store. It's the same account Codex uses, so when the Codex CLI's
-token is missing or unusable, the server reads Zed's token and makes the same
-request. People who only sign in through Zed get Codex usage without
-installing the Codex CLI. Zed renews this token whenever it uses ChatGPT.
+credential store. It's the same account Codex uses, so with
+`codex.use_zed_sign_in` on, the server reads Zed's token when the Codex CLI's
+token is missing or unusable, and makes the same request. People who only
+sign in through Zed then get Codex usage without installing the Codex CLI.
+The setting is off by default because the token belongs to Zed. Zed renews it
+whenever it uses ChatGPT.
 
 - Linux and BSD: Secret Service (GNOME Keyring, KDE Wallet, KeePassXC). A
   locked keyring is skipped rather than show a password prompt.
 - Windows: Credential Manager.
-- macOS: the Keychain only lets Zed read the item without asking, so this is
-  off by default. Turn on `codex.use_zed_sign_in` and macOS asks once
-  whether to allow it. Choose "Always Allow". If you deny it, the server
-  stops asking until it restarts.
+- macOS: the Keychain only lets Zed read the item without asking, so macOS
+  asks once whether to allow it. Choose "Always Allow". If you deny it, the
+  server stops asking until it restarts.
 
 ## Which CLIs and credentials
 

@@ -2,32 +2,6 @@
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Provider {
-    Claude,
-    Codex,
-}
-
-impl Provider {
-    pub const ALL: [Provider; 2] = [Provider::Claude, Provider::Codex];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Provider::Claude => "Claude",
-            Provider::Codex => "Codex",
-        }
-    }
-
-    /// One-letter tag used in the status bar, where space is tight.
-    pub fn tag(self) -> &'static str {
-        match self {
-            Provider::Claude => "C",
-            Provider::Codex => "X",
-        }
-    }
-}
-
 /// One rate-limit window, such as the 5-hour session or the weekly limit.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Window {

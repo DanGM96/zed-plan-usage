@@ -6,7 +6,8 @@
 
 use crate::cache::{AlertRecord, Entry, State};
 use crate::settings::{DisplayMode, Settings};
-use crate::usage::{Provider, Window};
+use crate::providers::{self, UsageProvider};
+use crate::usage::Window;
 
 /// Alert records outlive their window by this long so a late fetch
 /// doesn't repeat them.
@@ -62,8 +63,8 @@ fn is_stale(entry: &Entry, settings: &Settings, now: i64) -> bool {
         || entry.usage.as_ref().is_some_and(|u| u.source_note.is_some())
 }
 
-fn provider_segment(provider: Provider, entry: Option<&Entry>, settings: &Settings, now: i64) -> Option<String> {
-    let tag = provider.tag();
+fn provider_segment(provider: &dyn UsageProvider, entry: Option<&Entry>, settings: &Settings, now: i64) -> Option<String> {
+    let tag = provider.label();
     let Some(entry) = entry else {
         return Some(format!("{tag} …"));
     };
@@ -121,13 +122,13 @@ fn provider_segment(provider: Provider, entry: Option<&Entry>, settings: &Settin
 }
 
 pub fn bar_message(state: &State, settings: &Settings, now: i64) -> String {
-    let segments: Vec<String> = Provider::ALL
+    let segments: Vec<String> = providers::ALL
         .iter()
-        .filter(|p| settings.enabled(**p))
-        .filter_map(|p| provider_segment(*p, state.providers.get(p), settings, now))
+        .filter(|p| p.enabled(settings))
+        .filter_map(|p| provider_segment(*p, state.providers.get(p.id()), settings, now))
         .collect();
     if segments.is_empty() {
-        "no Claude or Codex plan found".into()
+        "no plan usage found".into()
     } else {
         segments.join(" | ")
     }
@@ -143,11 +144,11 @@ pub struct Alert {
 pub fn collect_alerts(state: &mut State, settings: &Settings, now: i64) -> Vec<Alert> {
     state.alerts.retain(|_, record| record.expires_at > now);
     let mut alerts = Vec::new();
-    for provider in Provider::ALL {
-        if !settings.enabled(provider) {
+    for provider in providers::ALL {
+        if !provider.enabled(settings) {
             continue;
         }
-        let Some(usage) = state.providers.get(&provider).and_then(|e| e.usage.as_ref()) else {
+        let Some(usage) = state.providers.get(provider.id()).and_then(|e| e.usage.as_ref()) else {
             continue;
         };
         for window in &usage.windows {
@@ -202,7 +203,7 @@ mod tests {
 
     fn state() -> State {
         let mut state = State::default();
-        state.providers.entry(Provider::Claude).or_default().record(
+        state.providers.entry("claude".to_owned()).or_default().record(
             "",
             Ok(Usage {
                 windows: vec![
@@ -216,7 +217,7 @@ mod tests {
             }),
             NOW,
         );
-        state.providers.entry(Provider::Codex).or_default().record(
+        state.providers.entry("codex".to_owned()).or_default().record(
             "",
             Ok(Usage {
                 windows: vec![
@@ -265,9 +266,9 @@ mod tests {
     #[test]
     fn errors_absence_and_staleness() {
         let mut state = state();
-        let codex = state.providers.get_mut(&Provider::Codex).unwrap();
+        let codex = state.providers.get_mut("codex").unwrap();
         codex.record("", Err(FetchError::Absent), NOW);
-        let claude = state.providers.get_mut(&Provider::Claude).unwrap();
+        let claude = state.providers.get_mut("claude").unwrap();
         claude.record("", Err(FetchError::Failed("boom".into())), NOW);
         let text = bar_message(&state, &settings(DisplayMode::Compact), NOW);
         assert_eq!(text, "C~ 5h 26%");
@@ -275,7 +276,7 @@ mod tests {
         let mut state = State::default();
         state
             .providers
-            .entry(Provider::Claude)
+            .entry("claude".to_owned())
             .or_default()
             .record("", Err(FetchError::Failed("token expired".into())), NOW);
         assert_eq!(
@@ -299,7 +300,7 @@ mod tests {
         assert!(collect_alerts(&mut state, &s, NOW + 60).is_empty());
 
         // Escalating from warning to error alerts again.
-        let codex = state.providers.get_mut(&Provider::Codex).unwrap();
+        let codex = state.providers.get_mut("codex").unwrap();
         codex.usage.as_mut().unwrap().windows[0].used_percent = 97.0;
         assert_eq!(collect_alerts(&mut state, &s, NOW + 120).len(), 1);
     }

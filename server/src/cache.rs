@@ -12,12 +12,13 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::usage::{FetchError, Provider, Usage};
+use crate::usage::{FetchError, Usage};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct State {
+    /// Keyed by provider id, e.g. `claude`.
     #[serde(default)]
-    pub providers: HashMap<Provider, Entry>,
+    pub providers: HashMap<String, Entry>,
     /// Alerts already shown, keyed by provider, window, and reset time.
     #[serde(default)]
     pub alerts: HashMap<String, AlertRecord>,
@@ -227,11 +228,11 @@ mod tests {
         let cache = Cache::new(dir.clone());
         cache
             .with_lock(|state| {
-                state.providers.entry(Provider::Claude).or_default().record("a", Ok(usage()), 5);
+                state.providers.entry("claude".to_owned()).or_default().record("a", Ok(usage()), 5);
             })
             .unwrap();
         let fetched = cache
-            .with_lock(|state| state.providers[&Provider::Claude].fetched_at)
+            .with_lock(|state| state.providers["claude"].fetched_at)
             .unwrap();
         assert_eq!(fetched, Some(5));
         std::fs::remove_dir_all(dir).unwrap();

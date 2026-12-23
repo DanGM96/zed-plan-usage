@@ -95,15 +95,18 @@ impl Settings {
     /// One-line summary for the log.
     pub fn summary(&self) -> String {
         format!(
-            "refresh={}s mode={:?} thresholds={}/{} alerts={} log={:?} claude={} codex={}",
+            "refresh={}s mode={:?} thresholds={}/{} alerts={} log={:?} {}",
             self.refresh_interval_seconds,
             self.display_mode,
             self.warning_threshold,
             self.error_threshold,
             self.alerts,
             self.log_level,
-            if self.claude.enabled { "on" } else { "off" },
-            if self.codex.enabled { "on" } else { "off" },
+            crate::providers::ALL
+                .iter()
+                .map(|p| format!("{}={}", p.id(), if p.enabled(self) { "on" } else { "off" }))
+                .collect::<Vec<_>>()
+                .join(" "),
         )
     }
 
@@ -120,13 +123,6 @@ impl Settings {
         });
         settings.refresh_interval_seconds = settings.refresh_interval_seconds.max(MIN_INTERVAL_SECS);
         settings
-    }
-
-    pub fn enabled(&self, provider: crate::usage::Provider) -> bool {
-        match provider {
-            crate::usage::Provider::Claude => self.claude.enabled,
-            crate::usage::Provider::Codex => self.codex.enabled,
-        }
     }
 }
 

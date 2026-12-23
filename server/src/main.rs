@@ -25,9 +25,9 @@ use lsp_server::{Connection, ErrorCode, Message, Notification, Request, RequestI
 use serde_json::{Value, json};
 
 use cache::Cache;
-use providers::{claude, codex};
+use providers::{FetchContext, Location, UsageProvider};
 use settings::Settings;
-use usage::{Provider, now_secs};
+use usage::now_secs;
 
 const PROGRESS_TOKEN: &str = "plan-usage";
 const PROGRESS_TITLE: &str = "Usage";
@@ -152,7 +152,7 @@ struct Poller {
     /// `--version` output per binary, looked up once.
     versions: std::collections::HashMap<String, String>,
     /// Last logged description of each CLI's location, to log changes.
-    tool_descriptions: std::collections::HashMap<Provider, String>,
+    tool_descriptions: std::collections::HashMap<&'static str, String>,
     progress_ready: bool,
     progress_begun: bool,
     last_message: String,
@@ -209,61 +209,38 @@ impl Poller {
         let now = now_secs();
         let settings = self.settings.clone();
         let interval = settings.refresh_interval_seconds as i64;
-        // Where each CLI and its credentials live. Log it when it changes.
-        let claude_tool = tools::claude(&settings.claude);
-        let codex_tool = tools::codex(&settings.codex);
-        for (provider, tool) in [(Provider::Claude, &claude_tool), (Provider::Codex, &codex_tool)] {
-            if settings.enabled(provider) && self.tool_descriptions.get(&provider) != Some(&tool.description) {
-                logging::info(&format!("{}: {}", provider.name(), tool.description));
-                self.tool_descriptions.insert(provider, tool.description.clone());
+        // Where each provider's CLI and credentials are. Log it when it changes.
+        let located: Vec<(&dyn UsageProvider, Location)> = providers::ALL
+            .iter()
+            .filter(|p| p.enabled(&settings))
+            .map(|p| (*p, p.locate(&settings)))
+            .collect();
+        for (provider, location) in &located {
+            if self.tool_descriptions.get(provider.id()) != Some(&location.description) {
+                logging::info(&format!("{}: {}", provider.name(), location.description));
+                self.tool_descriptions.insert(provider.id(), location.description.clone());
             }
         }
         let versions = &mut self.versions;
 
         let result = self.cache.with_lock(|state| {
-            for provider in Provider::ALL {
-                if !settings.enabled(provider) {
+            for (provider, location) in &located {
+                let source = &location.source;
+                let entry = state.providers.entry(provider.id().to_owned()).or_default();
+                if !entry.needs_fetch(source, interval, now) {
                     continue;
                 }
-                // Where the account's credentials and logs live. The binary
-                // is left out: projects with different PATHs may find
-                // different copies of the same CLI, and their servers would
-                // otherwise keep discarding each other's readings.
-                let source = match provider {
-                    Provider::Claude => claude::credential_source(&settings.claude, &claude_tool).describe(),
-                    Provider::Codex => format!(
-                        "{}|{}",
-                        codex_tool.dir.display(),
-                        codex::sessions_dir(&settings.codex, &codex_tool).display()
-                    ),
-                };
-                let entry = state.providers.entry(provider).or_default();
-                if !entry.needs_fetch(&source, interval, now) {
-                    continue;
-                }
-                let helper_allowed = entry.source != source
+                let helper_allowed = entry.source != *source
                     || entry
                         .helper_at
                         .is_none_or(|at| now - at >= usage::HELPER_MIN_INTERVAL_SECS);
                 let fetch_started = Instant::now();
-                let fetched = match provider {
-                    Provider::Claude => {
-                        let version = versions
-                            .entry(claude_tool.binary.clone())
-                            .or_insert_with(|| claude::cli_version(&claude_tool.binary));
-                        claude::fetch(&settings.claude, &claude_tool, version, helper_allowed)
-                    }
-                    Provider::Codex => {
-                        let version = versions
-                            .entry(codex_tool.binary.clone())
-                            .or_insert_with(|| codex::cli_version(&codex_tool.binary));
-                        codex::fetch(&settings.codex, &codex_tool, version, entry.usage.as_ref(), helper_allowed)
-                    }
-                };
-                let via = match (fetched.started_helper, provider) {
-                    (false, _) => "",
-                    (true, Provider::Claude) => " after running claude /usage",
-                    (true, Provider::Codex) => " via codex app-server",
+                let mut ctx = FetchContext::new(entry.usage.as_ref(), helper_allowed, versions);
+                let fetched = provider.fetch(&settings, location, &mut ctx);
+                let via = if fetched.started_helper {
+                    format!(" {}", provider.helper_note())
+                } else {
+                    String::new()
                 };
                 let outcome = match &fetched.result {
                     Ok(usage) => format!(
@@ -274,7 +251,7 @@ impl Poller {
                     Err(err) => format!("{err:?}{via} in {} ms", fetch_started.elapsed().as_millis()),
                 };
                 let before = entry.status();
-                entry.record(&source, fetched.result, now_secs());
+                entry.record(source, fetched.result, now_secs());
                 let after = entry.status();
                 // Log every fetch at debug, but only changes at info, so the
                 // log stays readable over days.

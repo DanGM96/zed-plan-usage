@@ -241,3 +241,9 @@ publish a release, push a tag such as `v0.2.0`. The release workflow builds
 the server for each platform and attaches the archives to a GitHub release,
 where the extension finds them. Running the workflow by hand builds the
 archives without publishing them.
+
+To add a provider, implement the `UsageProvider` trait in a new module under
+`server/src/providers/`, list it in `providers::ALL`, and give it a settings
+struct in `settings.rs`. `server/src/providers/mod.rs` describes each method.
+The poller, shared cache, back-off, alerts, and status bar text need no
+changes.

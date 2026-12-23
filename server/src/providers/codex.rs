@@ -24,7 +24,8 @@ use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::{Value, json};
 
-use crate::settings::CodexSettings;
+use super::{FetchContext, Location, UsageProvider};
+use crate::settings::{CodexSettings, Settings};
 use crate::tools::Tool;
 use crate::usage::{FetchError, Fetched, Usage, Window, duration_label, now_secs};
 
@@ -34,9 +35,51 @@ const DEFAULT_CHATGPT_BASE_URL: &str = "https://chatgpt.com/backend-api";
 /// Used when `codex --version` fails.
 const FALLBACK_CLI_VERSION: &str = "0.179.0";
 
+/// ChatGPT plans, through the Codex CLI's sign-in or Zed's own.
+pub struct Codex;
+
+impl UsageProvider for Codex {
+    fn id(&self) -> &'static str {
+        "codex"
+    }
+
+    fn name(&self) -> &'static str {
+        "Codex"
+    }
+
+    fn label(&self) -> &'static str {
+        "X"
+    }
+
+    fn enabled(&self, settings: &Settings) -> bool {
+        settings.codex.enabled
+    }
+
+    fn locate(&self, settings: &Settings) -> Location {
+        let tool = crate::tools::codex(&settings.codex);
+        Location {
+            description: tool.description.clone(),
+            source: format!("{}|{}", tool.dir.display(), sessions_dir(&settings.codex, &tool).display()),
+            tool: Some(tool),
+        }
+    }
+
+    fn fetch(&self, settings: &Settings, location: &Location, ctx: &mut FetchContext) -> Fetched {
+        let Some(tool) = &location.tool else {
+            return Fetched { result: Err(FetchError::Absent), started_helper: false };
+        };
+        let version = ctx.cli_version(&tool.binary, cli_version);
+        fetch(&settings.codex, tool, &version, ctx.previous, ctx.helper_allowed)
+    }
+
+    fn helper_note(&self) -> &'static str {
+        "via codex app-server"
+    }
+}
+
 /// Session logs: the `sessions_path` setting, or `sessions` in Codex's home
 /// (`CODEX_HOME`).
-pub fn sessions_dir(settings: &CodexSettings, tool: &Tool) -> PathBuf {
+fn sessions_dir(settings: &CodexSettings, tool: &Tool) -> PathBuf {
     if !settings.sessions_path.is_empty() {
         return crate::paths::expand_home(&settings.sessions_path);
     }
@@ -44,14 +87,14 @@ pub fn sessions_dir(settings: &CodexSettings, tool: &Tool) -> PathBuf {
 }
 
 /// Version string for the User-Agent, from `codex --version`.
-pub fn cli_version(binary: &str) -> String {
+fn cli_version(binary: &str) -> String {
     crate::http::cli_version(binary).unwrap_or_else(|| FALLBACK_CLI_VERSION.to_owned())
 }
 
 /// Fetches Codex usage. `current` is the last reading, used to decide whether
 /// a log record is newer. `app_server_allowed` is false while the app-server
 /// ran recently.
-pub fn fetch(
+fn fetch(
     settings: &CodexSettings,
     tool: &Tool,
     cli_version: &str,

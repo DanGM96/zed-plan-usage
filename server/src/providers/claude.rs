@@ -16,7 +16,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use crate::settings::ClaudeSettings;
+use super::{FetchContext, Location, UsageProvider};
+use crate::settings::{ClaudeSettings, Settings};
 use crate::tools::Tool;
 use crate::usage::{FetchError, Fetched, Usage, Window};
 
@@ -27,6 +28,48 @@ const OAUTH_BETA: &str = "oauth-2025-04-20";
 const FALLBACK_CLI_VERSION: &str = "2.1.352";
 const TOKEN_EXPIRED: &str = "token expired, run claude to renew it";
 const RENEW_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Claude Pro and Max plans, through Claude Code's sign-in.
+pub struct Claude;
+
+impl UsageProvider for Claude {
+    fn id(&self) -> &'static str {
+        "claude"
+    }
+
+    fn name(&self) -> &'static str {
+        "Claude"
+    }
+
+    fn label(&self) -> &'static str {
+        "C"
+    }
+
+    fn enabled(&self, settings: &Settings) -> bool {
+        settings.claude.enabled
+    }
+
+    fn locate(&self, settings: &Settings) -> Location {
+        let tool = crate::tools::claude(&settings.claude);
+        Location {
+            description: tool.description.clone(),
+            source: credential_source(&settings.claude, &tool).describe(),
+            tool: Some(tool),
+        }
+    }
+
+    fn fetch(&self, settings: &Settings, location: &Location, ctx: &mut FetchContext) -> Fetched {
+        let Some(tool) = &location.tool else {
+            return Fetched { result: Err(FetchError::Absent), started_helper: false };
+        };
+        let version = ctx.cli_version(&tool.binary, cli_version);
+        fetch(&settings.claude, tool, &version, ctx.helper_allowed)
+    }
+
+    fn helper_note(&self) -> &'static str {
+        "after running claude /usage"
+    }
+}
 
 const KEYCHAIN_SERVICE: &str = "Claude Code-credentials";
 
@@ -57,7 +100,7 @@ impl CredentialSource {
 /// elsewhere. With `CLAUDE_CONFIG_DIR` set, recent Claude Code versions name
 /// the Keychain item after a hash of that directory, and older ones use the
 /// plain name.
-pub fn credential_source(settings: &ClaudeSettings, tool: &Tool) -> CredentialSource {
+fn credential_source(settings: &ClaudeSettings, tool: &Tool) -> CredentialSource {
     if !settings.credentials_path.is_empty() {
         return CredentialSource::File {
             path: crate::paths::expand_home(&settings.credentials_path),
@@ -78,7 +121,7 @@ pub fn credential_source(settings: &ClaudeSettings, tool: &Tool) -> CredentialSo
 }
 
 /// Version string for the User-Agent, from `claude --version`.
-pub fn cli_version(binary: &str) -> String {
+fn cli_version(binary: &str) -> String {
     crate::http::cli_version(binary).unwrap_or_else(|| FALLBACK_CLI_VERSION.to_owned())
 }
 
@@ -207,7 +250,7 @@ fn request_usage(creds: &Credentials, cli_version: &str) -> Result<Usage, Reques
 /// Fetches Claude usage. `renew_allowed` is false while a renewal ran
 /// recently, so a sign-in that can't be renewed doesn't run `claude` every
 /// refresh.
-pub fn fetch(settings: &ClaudeSettings, tool: &Tool, cli_version: &str, renew_allowed: bool) -> Fetched {
+fn fetch(settings: &ClaudeSettings, tool: &Tool, cli_version: &str, renew_allowed: bool) -> Fetched {
     let source = credential_source(settings, tool);
     let done = |result| Fetched { result, started_helper: false };
 

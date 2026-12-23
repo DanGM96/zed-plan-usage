@@ -207,6 +207,7 @@ mod tests {
                 ],
                 plan: Some("max".into()),
                 source_note: None,
+                recorded_at: None,
             }),
             NOW,
         );
@@ -219,6 +220,7 @@ mod tests {
                 ],
                 plan: Some("plus".into()),
                 source_note: None,
+                recorded_at: None,
             }),
             NOW,
         );

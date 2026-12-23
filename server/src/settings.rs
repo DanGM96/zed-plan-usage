@@ -40,6 +40,8 @@ pub struct CodexSettings {
     pub enabled: bool,
     pub binary: String,
     pub sessions_path: String,
+    /// Minutes between live account checks. Session logs fill the gaps.
+    pub live_check_minutes: u64,
 }
 
 impl Default for Settings {
@@ -71,6 +73,7 @@ impl Default for CodexSettings {
             enabled: true,
             binary: "codex".into(),
             sessions_path: String::new(),
+            live_check_minutes: 20,
         }
     }
 }
@@ -91,6 +94,7 @@ impl Settings {
             Settings::default()
         });
         settings.refresh_interval_seconds = settings.refresh_interval_seconds.max(MIN_INTERVAL_SECS);
+        settings.codex.live_check_minutes = settings.codex.live_check_minutes.max(1);
         settings
     }
 
@@ -121,6 +125,7 @@ mod tests {
         assert_eq!(s.display_mode, DisplayMode::Full);
         assert!(!s.codex.enabled);
         assert_eq!(s.codex.binary, "codex");
+        assert_eq!(s.codex.live_check_minutes, 20);
         assert_eq!(s.refresh_interval_seconds, 60);
     }
 

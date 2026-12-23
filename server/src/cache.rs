@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::usage::{FetchError, Provider, Usage};
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct State {
     #[serde(default)]
     pub providers: HashMap<Provider, Entry>,
@@ -37,6 +37,10 @@ pub struct Entry {
     /// The provider isn't installed or signed in.
     pub absent: bool,
     pub backoff_until: Option<i64>,
+    /// Last check against the live account, for providers that also have a
+    /// cheaper local source (Codex).
+    #[serde(default)]
+    pub live_checked_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -106,7 +110,8 @@ impl Cache {
             .join("zed-plan-usage")
     }
 
-    /// Runs `f` on the shared state while holding the lock, then saves it.
+    /// Runs `f` on the shared state while holding the lock, then saves it if
+    /// it changed.
     pub fn with_lock<T>(&self, f: impl FnOnce(&mut State) -> T) -> io::Result<T> {
         std::fs::create_dir_all(&self.dir)?;
         let lock = OpenOptions::new()
@@ -121,7 +126,12 @@ impl Cache {
             .ok()
             .and_then(|file| serde_json::from_reader(io::BufReader::new(file)).ok())
             .unwrap_or_default();
+        let before = state.clone();
         let result = f(&mut state);
+        if state == before {
+            lock.unlock()?;
+            return Ok(result);
+        }
 
         let tmp = self.dir.join("state.json.tmp");
         serde_json::to_writer(File::create(&tmp)?, &state)?;

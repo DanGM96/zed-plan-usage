@@ -233,6 +233,7 @@ pub fn parse(json: &Value, plan: Option<String>) -> Result<Usage, FetchError> {
         windows,
         plan,
         source_note: None,
+        recorded_at: Some(crate::usage::now_secs()),
     })
 }
 

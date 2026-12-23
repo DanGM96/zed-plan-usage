@@ -1,5 +1,15 @@
-//! Codex rate limits, from the Codex app-server or, failing that, from the
-//! newest `rate_limits` record in the Codex session logs.
+//! Codex rate limits.
+//!
+//! Two sources:
+//!
+//! - The Codex app-server reads the live account, but starting it is a full
+//!   Codex startup (about a second of work, and it rewrites Codex's caches).
+//! - The session logs get a `rate_limits` record at the end of every Codex
+//!   turn on this machine. Reading the newest one is cheap.
+//!
+//! The server asks the app-server every `live_check_minutes` and reads the
+//! logs in between, so the bar updates right after local Codex use and still
+//! catches use from other devices.
 
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
@@ -46,6 +56,31 @@ pub fn fetch(settings: &CodexSettings) -> Result<Usage, FetchError> {
             AppServerFetchError::Failed(msg) => FetchError::Failed(msg),
         }),
         Err(log_err) => Err(log_err),
+    }
+}
+
+/// Cheap update between live checks: the newest log record if it's newer
+/// than `current`, otherwise `current` minus any windows that have reset.
+pub fn update_from_logs(settings: &CodexSettings, current: Option<&Usage>) -> Result<Usage, FetchError> {
+    let now = now_secs();
+    let from_logs = from_logs(&sessions_dir(settings), !settings.sessions_path.is_empty());
+    let Some(current) = current else {
+        return from_logs;
+    };
+    match from_logs {
+        Ok(mut newer) if newer.recorded_at > current.recorded_at => {
+            // The logs mirror the account the last live check read, so only
+            // flag them when that live check itself fell back to the logs.
+            if current.source_note.is_none() && settings.sessions_path.is_empty() {
+                newer.source_note = None;
+            }
+            Ok(newer)
+        }
+        _ => {
+            let mut kept = current.clone();
+            kept.windows.retain(|w| w.resets_at.is_none_or(|at| at > now));
+            Ok(kept)
+        }
     }
 }
 
@@ -205,6 +240,7 @@ pub fn parse_app_server(result: &Value) -> Result<Usage, FetchError> {
         windows,
         plan: main["planType"].as_str().map(str::to_owned),
         source_note: None,
+        recorded_at: Some(now_secs()),
     })
 }
 
@@ -274,6 +310,7 @@ fn parse_log_line(line: &str, fallback_recorded_at: i64, now: i64) -> Option<Log
             windows,
             plan: limits["plan_type"].as_str().map(str::to_owned),
             source_note: Some("log".into()),
+            recorded_at: Some(recorded_at),
         },
     })
 }
@@ -397,6 +434,56 @@ mod tests {
         let record = newest_in_file(&path, 0, later).unwrap();
         let labels: Vec<_> = record.usage.windows.iter().map(|w| w.label.as_str()).collect();
         assert_eq!(labels, ["7d"]);
+    }
+
+    fn settings_for(dir: &Path) -> CodexSettings {
+        CodexSettings {
+            sessions_path: dir.display().to_string(),
+            ..CodexSettings::default()
+        }
+    }
+
+    fn live_usage(used: f64, recorded_at: i64, resets_at: i64) -> Usage {
+        Usage {
+            windows: vec![Window {
+                key: "codex:primary".into(),
+                label: "7d".into(),
+                used_percent: used,
+                resets_at: Some(resets_at),
+                duration_mins: Some(10080),
+                primary: true,
+            }],
+            plan: Some("plus".into()),
+            source_note: None,
+            recorded_at: Some(recorded_at),
+        }
+    }
+
+    #[test]
+    fn newer_log_record_replaces_live_reading() {
+        let dir = std::env::temp_dir().join(format!("plan-usage-codex-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let resets_at = now_secs() + 86400;
+        let line = format!(
+            r#"{{"timestamp":"{}","type":"event_msg","payload":{{"type":"token_count","rate_limits":{{"limit_id":"codex","primary":{{"used_percent":31.0,"window_minutes":10080,"resets_at":{resets_at}}},"secondary":null,"plan_type":"plus"}}}}}}"#,
+            jiff::Timestamp::from_second(now_secs() - 60).unwrap()
+        );
+        std::fs::write(dir.join("rollout.jsonl"), line + "\n").unwrap();
+        let settings = settings_for(&dir);
+
+        // Live reading older than the log record: the log wins.
+        let older = live_usage(30.0, now_secs() - 600, resets_at);
+        let updated = update_from_logs(&settings, Some(&older)).unwrap();
+        assert_eq!(updated.windows[0].used_percent, 31.0);
+
+        // Live reading newer than the log record: keep it.
+        let newer = live_usage(30.0, now_secs(), resets_at);
+        assert_eq!(update_from_logs(&settings, Some(&newer)).unwrap(), newer);
+
+        // A kept reading loses windows that have reset.
+        let expired = live_usage(30.0, now_secs(), now_secs() - 1);
+        assert!(update_from_logs(&settings, Some(&expired)).unwrap().windows.is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

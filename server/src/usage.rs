@@ -50,6 +50,9 @@ pub struct Usage {
     pub plan: Option<String>,
     /// Set when the data came from a fallback source, e.g. Codex session logs.
     pub source_note: Option<String>,
+    /// When the provider produced this reading (Unix seconds), if known.
+    #[serde(default)]
+    pub recorded_at: Option<i64>,
 }
 
 /// Outcome of a single fetch.

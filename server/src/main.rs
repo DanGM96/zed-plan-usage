@@ -209,18 +209,32 @@ impl Poller {
                 if !entry.needs_fetch(&source, interval, now) {
                     continue;
                 }
-                let fetched = match provider {
+                // Codex: check the live account every `live_check_minutes`
+                // and read the session logs in between.
+                let live_secs = settings.codex.live_check_minutes as i64 * 60;
+                let codex_live_due = entry.source != source
+                    || entry.live_checked_at.is_none_or(|at| now - at >= live_secs);
+                let (fetched, how) = match provider {
                     Provider::Claude => {
                         let version = claude_version.get_or_insert_with(claude::cli_version);
-                        claude::fetch(&settings.claude, version)
+                        (claude::fetch(&settings.claude, version), "fetched")
                     }
-                    Provider::Codex => codex::fetch(&settings.codex),
+                    Provider::Codex if codex_live_due => (codex::fetch(&settings.codex), "fetched"),
+                    Provider::Codex => (
+                        codex::update_from_logs(&settings.codex, entry.usage.as_ref()),
+                        "read logs for",
+                    ),
                 };
                 match &fetched {
-                    Ok(_) => log(&format!("fetched {} usage", provider.name())),
-                    Err(err) => log(&format!("{} fetch: {err:?}", provider.name())),
+                    // Log reads happen every interval; only log live fetches.
+                    Ok(_) if how == "fetched" => log(&format!("fetched {} usage", provider.name())),
+                    Ok(_) => {}
+                    Err(err) => log(&format!("{} {how}: {err:?}", provider.name())),
                 }
                 entry.record(&source, fetched, now_secs());
+                if provider == Provider::Codex && codex_live_due {
+                    entry.live_checked_at = Some(now);
+                }
             }
             let alerts = format::collect_alerts(state, &settings, now);
             (format::bar_message(state, &settings, now), alerts)

@@ -226,15 +226,15 @@ impl Poller {
                 if !settings.enabled(provider) {
                     continue;
                 }
+                // Where the account's credentials and logs live. The binary
+                // is left out: projects with different PATHs may find
+                // different copies of the same CLI, and their servers would
+                // otherwise keep discarding each other's readings.
                 let source = match provider {
-                    Provider::Claude => format!(
-                        "{}|{}",
-                        claude_tool.binary,
-                        claude::credential_source(&settings.claude, &claude_tool).describe()
-                    ),
+                    Provider::Claude => claude::credential_source(&settings.claude, &claude_tool).describe(),
                     Provider::Codex => format!(
                         "{}|{}",
-                        codex_tool.binary,
+                        codex_tool.dir.display(),
                         codex::sessions_dir(&settings.codex, &codex_tool).display()
                     ),
                 };

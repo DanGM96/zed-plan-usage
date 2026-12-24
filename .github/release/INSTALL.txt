@@ -1,0 +1,15 @@
+AI Plan Usage for Zed
+=====================
+
+1. Move this folder somewhere you'll keep it. Zed loads the extension from
+   here, so moving or deleting the folder later breaks it.
+2. In Zed, open the command palette (Ctrl+Shift+P, or Cmd+Shift+P on macOS)
+   and run "zed: install dev extension".
+3. Select this folder, the one that contains extension.toml.
+4. Open any code file. Your usage appears in the bottom bar a few seconds
+   later.
+
+The extension downloads the server it needs by itself, and keeps it up to
+date.
+
+Help and settings: https://github.com/DanGM96/zed-plan-usage

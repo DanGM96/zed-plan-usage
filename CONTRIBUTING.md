@@ -18,10 +18,12 @@ CI runs the tests on Linux, macOS, and Windows, on x86-64 and ARM64.
 
 ## Releases
 
-Push a tag such as `v0.2.0`. The release workflow builds the server for each
-platform and attaches the archives to a GitHub release, where the extension
-finds them. Running the workflow by hand builds the archives without
-publishing them.
+Push a tag such as `v0.2.0`. The release workflow builds the extension zip
+that people install and the server for each platform, and attaches them to a
+GitHub release. The extension finds the server archives by name, so renaming
+one breaks every installed copy. To make a file easier to recognise, change
+its label in `release.yml` instead. Running the workflow by hand builds the
+archives without publishing them.
 
 ## Adding a provider
 

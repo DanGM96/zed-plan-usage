@@ -111,5 +111,5 @@ jobs:
             "$server-x86_64-apple-darwin.tar.gz#Server for macOS, Intel (downloaded automatically)" \
             "$server-x86_64-pc-windows-msvc.zip#Server for Windows, Intel/AMD (downloaded automatically)" \
             "$server-aarch64-pc-windows-msvc.zip#Server for Windows, ARM (downloaded automatically)" \
-            --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" --title "AI Plan Usage $GITHUB_REF_NAME" \
             --notes-file .github/release/notes.md --generate-notes

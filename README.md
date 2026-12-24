@@ -1,11 +1,9 @@
 # Zed plan usage
 
-Shows how much of your Claude and Codex plan limits you have used in Zed's
-bottom status bar, for example:
+Shows how much of your Claude and Codex plan limits you have used, at the left
+of Zed's bottom status bar:
 
-```
-Usage: C 5h 35% 7d 4% | X 7d 23%
-```
+![Zed's status bar showing "Usage: C 5h 43% 7d 40% | X 7d 33%"](docs/images/status-bar.png)
 
 `C` is Claude and `X` is Codex. Each window shows its length (`5h`, `7d`) and
 the share used. The data sources match the VS Code extension
@@ -21,6 +19,11 @@ and CLIs in detail.
 
 ## Install
 
+The extension isn't in Zed's extension registry, so you install it by hand. It
+reads the sign-ins that Claude Code and Codex keep on your computer, and uses
+each one only to ask that service for your usage. See
+[What it accesses](#what-it-accesses).
+
 1. Download [`ai-plan-usage-zed-extension.zip`](https://github.com/DanGM96/zed-plan-usage/releases/latest/download/ai-plan-usage-zed-extension.zip)
    and unzip it into its own folder. Zed loads the extension from that folder,
    so put it somewhere you'll keep it.
@@ -33,13 +36,22 @@ and CLIs in detail.
    bar a few seconds later, once the extension has downloaded the server for
    your platform.
 
-If nothing appears, see [Troubleshooting](docs/troubleshooting.md).
+If nothing appears, Zed may not trust the project yet. Look for an exclamation
+mark icon in the title bar, click it, and trust the project if you know where
+its code comes from. Zed doesn't start any language server before that,
+including this one. [Troubleshooting](docs/troubleshooting.md) covers other
+causes.
 
 ### Updates
 
 The server updates itself: when you restart Zed, the extension downloads the
 latest release. The extension itself changes less often. To update it, replace
 the files in its folder with the ones from the new zip and restart Zed.
+
+### Uninstall
+
+Run `zed: extensions`, find AI Plan Usage, and uninstall it. Then delete the
+folder you unzipped.
 
 ### Building from source
 
@@ -57,6 +69,24 @@ The extension uses the first server it finds:
 2. `zed-plan-usage-server` on the `PATH` of the shell Zed uses, e.g. after
    `cargo install --path server`
 3. the download from the latest release, which it keeps for offline use
+
+## What it accesses
+
+- **Claude:** reads Claude Code's token and sends it only to
+  `api.anthropic.com`.
+- **Codex:** reads Codex's token and sends it only to `chatgpt.com`, or to the
+  proxy set as `chatgpt_base_url` in Codex's own config.
+- **Zed's ChatGPT sign-in:** not read unless you turn on
+  `codex.use_zed_sign_in`. It's sent only to `chatgpt.com`.
+- **Codex session logs:** when the usage request fails, reads the usage
+  figures Codex records in them.
+- **GitHub:** the extension checks this repository for new releases and
+  downloads the server from there.
+
+It never changes a token itself. When one expires, it runs `claude` or `codex`
+so that tool can renew its own, and you can
+[turn that off](docs/settings.md). It has no analytics, and its log
+never contains tokens.
 
 ## Settings
 

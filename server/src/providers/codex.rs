@@ -69,7 +69,8 @@ impl UsageProvider for Codex {
             return Fetched { result: Err(FetchError::Absent), started_helper: false };
         };
         let version = ctx.cli_version(&tool.binary, cli_version);
-        fetch(&settings.codex, tool, &version, ctx.previous, ctx.helper_allowed && settings.codex.use_app_server)
+        let app_server_allowed = ctx.helper_allowed && settings.codex.use_app_server;
+        fetch(&settings.codex, tool, &version, ctx.previous, ctx.was_absent, app_server_allowed)
     }
 
     fn helper_note(&self) -> &'static str {
@@ -92,13 +93,15 @@ fn cli_version(binary: &str) -> String {
 }
 
 /// Fetches Codex usage. `current` is the last reading, used to decide whether
-/// a log record is newer. `app_server_allowed` is false when
+/// a log record is newer. `was_absent` is true when the last fetches found
+/// Codex isn't in use. `app_server_allowed` is false when
 /// `use_app_server` is off or the app-server ran recently.
 fn fetch(
     settings: &CodexSettings,
     tool: &Tool,
     cli_version: &str,
     current: Option<&Usage>,
+    was_absent: bool,
     app_server_allowed: bool,
 ) -> Fetched {
     let done = |result| Fetched { result, started_helper: false };
@@ -135,7 +138,7 @@ fn fetch(
             crate::logging::debug(&format!("Codex: {problem}"));
         }
     }
-    let fetched = fetch_with_cli(settings, tool, current, app_server_allowed, direct_err);
+    let fetched = fetch_with_cli(settings, tool, current, was_absent, app_server_allowed, direct_err);
     // Without the CLI, a Zed sign-in that can't be used right now is an
     // error to show, not "Codex not in use".
     match (fetched.result, zed_problem) {
@@ -153,6 +156,7 @@ fn fetch_with_cli(
     settings: &CodexSettings,
     tool: &Tool,
     current: Option<&Usage>,
+    was_absent: bool,
     app_server_allowed: bool,
     direct_err: DirectError,
 ) -> Fetched {
@@ -160,6 +164,13 @@ fn fetch_with_cli(
 
     if let DirectError::Auth { message, renew } = direct_err {
         if !app_server_allowed {
+            // The app-server found no ChatGPT sign-in. Logs from an earlier
+            // one would only bring back old numbers, so wait for a new token
+            // or the next app-server run.
+            if was_absent && settings.use_app_server {
+                crate::logging::debug(&format!("Codex: {message}; still not in use"));
+                return done(Err(FetchError::Absent));
+            }
             crate::logging::debug(&format!("Codex: {message}; app-server not allowed (ran recently, or use_app_server is off), trying the session logs"));
             // No token at all and no logs means Codex isn't in use, so hide it
             // rather than show an error that nothing will clear.
@@ -1062,6 +1073,33 @@ mod tests {
     }
 
     #[test]
+    fn signed_out_codex_stays_hidden_despite_old_logs() {
+        let home = temp_dir("signed-out");
+        std::fs::create_dir_all(home.join("sessions")).unwrap();
+        let line = format!(
+            r#"{{"payload":{{"rate_limits":{{"primary":{{"used_percent":20.0,"window_minutes":10080,"resets_at":{}}}}}}}}}"#,
+            now_secs() + 86400,
+        );
+        std::fs::write(home.join("sessions").join("old.jsonl"), line + "\n").unwrap();
+        let tool = Tool { binary: "codex".into(), dir: home.clone(), dir_env: None, description: String::new() };
+        let fetch = |settings: &CodexSettings, was_absent, renew| {
+            let err = DirectError::Auth { message: "no Codex auth.json".into(), renew };
+            fetch_with_cli(settings, &tool, None, was_absent, false, err).result
+        };
+
+        // Codex said nobody is signed in: the old logs don't bring it back.
+        let settings = CodexSettings::default();
+        assert!(matches!(fetch(&settings, true, false), Err(FetchError::Absent)));
+        assert!(matches!(fetch(&settings, true, true), Err(FetchError::Absent)));
+        // It was in use until now: the logs are still a useful fallback.
+        assert!(fetch(&settings, false, false).is_ok());
+        // Without the app-server, the logs are the only source left.
+        let settings = CodexSettings { use_app_server: false, ..settings };
+        assert!(fetch(&settings, true, false).is_ok());
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
     fn missing_default_sessions_dir_means_absent() {
         let dir = Path::new("/nonexistent/sessions");
         assert!(matches!(from_logs(dir, false), Err(FetchError::Absent)));
@@ -1079,7 +1117,7 @@ mod tests {
         };
         let fetch = |renew| {
             let err = DirectError::Auth { message: "no Codex auth.json".into(), renew };
-            fetch_with_cli(&settings, &tool, None, false, err).result
+            fetch_with_cli(&settings, &tool, None, false, false, err).result
         };
         // Never signed in: Codex isn't in use.
         assert!(matches!(fetch(false), Err(FetchError::Absent)));

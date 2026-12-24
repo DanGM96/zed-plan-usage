@@ -31,6 +31,11 @@ pub trait UsageProvider: Sync {
     /// Name for logs, alerts, and `full` mode, e.g. `Claude`.
     fn name(&self) -> &'static str;
 
+    /// What to sign in to, for when no provider is in use.
+    fn sign_in_name(&self) -> &'static str {
+        self.name()
+    }
+
     /// Default tag for the status bar, e.g. `C`. Keep it short and unique.
     fn label(&self) -> &'static str;
 
@@ -87,6 +92,8 @@ pub struct Location {
 pub struct FetchContext<'a> {
     /// The last reading, if any.
     pub previous: Option<&'a Usage>,
+    /// The last fetches found that the provider isn't in use.
+    pub was_absent: bool,
     /// False while a helper process ran recently (see
     /// `usage::HELPER_MIN_INTERVAL_SECS`). Providers should then skip
     /// starting one.
@@ -95,8 +102,13 @@ pub struct FetchContext<'a> {
 }
 
 impl<'a> FetchContext<'a> {
-    pub fn new(previous: Option<&'a Usage>, helper_allowed: bool, versions: &'a mut HashMap<String, String>) -> Self {
-        FetchContext { previous, helper_allowed, versions }
+    pub fn new(
+        previous: Option<&'a Usage>,
+        was_absent: bool,
+        helper_allowed: bool,
+        versions: &'a mut HashMap<String, String>,
+    ) -> Self {
+        FetchContext { previous, was_absent, helper_allowed, versions }
     }
 
     /// `binary`'s version from `lookup`, run once per binary for the life of

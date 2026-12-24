@@ -41,6 +41,10 @@ impl UsageProvider for Claude {
         "Claude"
     }
 
+    fn sign_in_name(&self) -> &'static str {
+        "Claude Code"
+    }
+
     fn label(&self) -> &'static str {
         "C"
     }

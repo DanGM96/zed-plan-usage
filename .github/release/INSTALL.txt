@@ -9,6 +9,12 @@ AI Plan Usage for Zed
 4. Open any code file. Your usage appears in the bottom bar a few seconds
    later.
 
+If nothing appears, look for an exclamation mark icon in Zed's title bar. Zed
+runs no language servers, including this one, until you trust the project.
+
+To uninstall, run "zed: extensions", uninstall AI Plan Usage, and then delete
+this folder.
+
 The extension downloads the server it needs by itself, and keeps it up to
 date.
 

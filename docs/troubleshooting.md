@@ -2,7 +2,12 @@
 
 ## The indicator doesn't appear
 
-The server only runs while a file in one of the languages listed in
+Zed doesn't start language servers in a project until you trust it. If the
+title bar shows an exclamation mark icon, click it to review the project and
+trust it. You can also run `workspace: toggle worktree security`. Each project
+needs this once.
+
+The server also only runs while a file in one of the languages listed in
 `extension/extension.toml` is open. After you rebuild or reinstall the
 extension, Zed stops its servers without starting them again. Focus a file in
 a listed language and run `editor: restart language server`.

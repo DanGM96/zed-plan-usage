@@ -14,8 +14,12 @@ a listed language and run `editor: restart language server`.
 
 ## A provider is missing
 
-Some setups have no plan limits to show, or keep the token where the server
-can't use it:
+The indicator hides a provider that isn't installed or signed in, and shows it
+within a refresh or so of signing in. When it finds neither, it says
+`sign in to Claude Code or Codex`.
+
+You can also be signed in and still not see one. Some setups have no plan
+limits to show, or keep the token where the server can't use it:
 
 - Claude through an API key, Amazon Bedrock, or Google Vertex AI has no plan
   limits. Claude shows as not in use.

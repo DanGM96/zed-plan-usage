@@ -163,9 +163,23 @@ pub fn bar_message(state: &State, settings: &Settings, now: i64) -> String {
         .filter_map(|p| provider_segment(*p, state.providers.get(p.id()), settings, now))
         .collect();
     if segments.is_empty() {
-        "no plan usage found".into()
+        nothing_in_use(settings)
     } else {
         segments.join(" | ")
+    }
+}
+
+/// What to do when no enabled provider is installed and signed in.
+fn nothing_in_use(settings: &Settings) -> String {
+    let names: Vec<&str> = providers::ALL
+        .iter()
+        .filter(|p| p.enabled(settings))
+        .map(|p| p.sign_in_name())
+        .collect();
+    if names.is_empty() {
+        "no providers enabled".into()
+    } else {
+        format!("sign in to {}", names.join(" or "))
     }
 }
 
@@ -292,6 +306,22 @@ mod tests {
             NOW,
         );
         state
+    }
+
+    #[test]
+    fn nothing_in_use_says_what_to_do() {
+        let mut state = State::default();
+        for id in ["claude", "codex"] {
+            state.providers.entry(id.to_owned()).or_default().record("", Err(FetchError::Absent), NOW);
+        }
+        let mut settings = settings(DisplayMode::Standard);
+        let message = bar_message(&state, &settings, NOW);
+        assert_eq!(message, "sign in to Claude Code or Codex");
+        assert!(format!("Usage: {message}").len() <= 50, "Zed would truncate it");
+        settings.codex.common.enabled = false;
+        assert_eq!(bar_message(&state, &settings, NOW), "sign in to Claude Code");
+        settings.claude.common.enabled = false;
+        assert_eq!(bar_message(&state, &settings, NOW), "no providers enabled");
     }
 
     fn settings(mode: DisplayMode) -> Settings {

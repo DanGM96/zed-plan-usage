@@ -242,7 +242,7 @@ impl Poller {
                         .helper_at
                         .is_none_or(|at| now - at >= usage::HELPER_MIN_INTERVAL_SECS);
                 let fetch_started = Instant::now();
-                let mut ctx = FetchContext::new(entry.usage.as_ref(), helper_allowed, versions);
+                let mut ctx = FetchContext::new(entry.usage.as_ref(), entry.absent && entry.source == *source, helper_allowed, versions);
                 let fetched = provider.fetch(&settings, location, &mut ctx);
                 let via = if fetched.started_helper {
                     format!(" {}", provider.helper_note())

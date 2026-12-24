@@ -21,14 +21,32 @@ and CLIs in detail.
 
 ## Install
 
-1. Clone this repository. In Zed, run `zed: install dev extension` and select
-   the `extension/` directory. Zed compiles it, which requires Rust installed
-   through rustup.
+1. Download [`ai-plan-usage-zed-extension.zip`](https://github.com/DanGM96/zed-plan-usage/releases/latest/download/ai-plan-usage-zed-extension.zip)
+   and unzip it into its own folder. Zed loads the extension from that folder,
+   so put it somewhere you'll keep it.
 
-2. Open any file in a supported language. The first time, the extension
-   downloads the server for your platform from the
-   [latest release](https://github.com/DanGM96/zed-plan-usage/releases/latest).
-   The indicator appears in the bottom bar after the first fetch.
+2. In Zed, open the command palette (`Ctrl+Shift+P`, or `Cmd+Shift+P` on
+   macOS) and run `zed: install dev extension`. Select the folder that
+   contains `extension.toml`.
+
+3. Open any file in a supported language. The indicator appears in the bottom
+   bar a few seconds later, once the extension has downloaded the server for
+   your platform.
+
+If nothing appears, see [Troubleshooting](docs/troubleshooting.md).
+
+### Updates
+
+The server updates itself: when you restart Zed, the extension downloads the
+latest release. The extension itself changes less often. To update it, replace
+the files in its folder with the ones from the new zip and restart Zed.
+
+### Building from source
+
+Clone this repository and select its `extension/` directory in step 2 instead.
+Zed compiles it, which requires Rust installed through rustup.
+
+### Which server it uses
 
 Releases include servers for Linux (x86-64 and ARM64, statically linked),
 macOS (Intel and Apple silicon), and Windows (x86-64 and ARM64).

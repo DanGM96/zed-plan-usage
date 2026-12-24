@@ -1,7 +1,7 @@
 id = "ai-plan-usage"
 name = "AI Plan Usage"
 description = "Shows Claude and Codex plan usage (5-hour and weekly limits) in the status bar."
-version = "0.1.2"
+version = "0.1.3"
 schema_version = 1
 authors = ["DanGM96"]
 repository = "https://github.com/DanGM96/zed-plan-usage"
